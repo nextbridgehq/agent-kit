@@ -13,6 +13,7 @@ spec = importlib.util.spec_from_file_location('installer', KIT / 'install.py')
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 GUARD = KIT / 'template/.agent-kit/hooks/guard.py'
+sys.dont_write_bytecode = True  # keep __pycache__ out of template/
 spec = importlib.util.spec_from_file_location('guard', GUARD)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)

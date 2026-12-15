@@ -206,7 +206,8 @@ def core_plan(root, keep, agents, recorded=None):
         if not source.is_file():
             continue
         relative = source.relative_to(KIT / 'template')
-        if relative.parent == HOOK_SCRIPT.parent:  # opt-in: installed by the hooks component
+        # Hooks are opt-in (hooks component); bytecode caches are never kit files.
+        if relative.parts[:2] == HOOK_SCRIPT.parent.parts or '__pycache__' in relative.parts:
             continue
         if relative == Path('CLAUDE.md') and 'claude' not in agents:
             continue
