@@ -16,17 +16,22 @@ from pathlib import Path
 
 EVALS = Path(__file__).resolve().parent
 REPO = EVALS.parent
-AGENTS = ["claude", "codex", "gemini"]
+AGENTS = ["claude", "codex", "gemini", "antigravity"]
+CLI_NAMES = {"antigravity": "agy"}
 TIMEOUT = 900
 NOISE = shutil.ignore_patterns(".git", "__pycache__", "*.pyc")
 
 
-def resolve_cli(name):
+def resolve_cli(agent):
+    name = CLI_NAMES.get(agent, agent)
     found = shutil.which(name)
     if found:
         return found
-    p = Path.home() / ".local" / "bin" / (name + (".exe" if os.name == "nt" else ""))
-    return str(p) if p.is_file() else None
+    exe = name + (".exe" if os.name == "nt" else "")
+    for p in (Path.home() / ".local" / "bin" / exe, Path.home() / ".gemini" / "bin" / exe):
+        if p.is_file():
+            return str(p)
+    return None
 
 
 def cli_version(cli):
@@ -48,8 +53,13 @@ def agent_command(agent, cli, prompt, ws):
                 "--permission-mode", "bypassPermissions", "--setting-sources", "project,local",
                 "--strict-mcp-config", "--no-session-persistence"]
     if agent == "codex":
+        # --ignore-user-config also drops [windows] sandbox, and without it Codex on Windows rejects every command.
+        # "elevated" runs as a separate sandbox user that cannot see a per-user Python install, so checks fail to start.
+        win = ["-c", 'windows.sandbox="unelevated"'] if os.name == "nt" else []
         return [cli, "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check",
-                "--ephemeral", "--ignore-user-config", "-C", str(ws), prompt]
+                "--ephemeral", "--ignore-user-config", *win, "-C", str(ws), prompt]
+    if agent == "antigravity":
+        return [cli, "-p", prompt, "--output-format", "stream-json", "--dangerously-skip-permissions"]
     return [cli, "-p", prompt, "--output-format", "json", "--approval-mode", "yolo"]
 
 
@@ -67,7 +77,9 @@ def commit_count(ws):
 
 def overlay(src, dst):
     if src.is_dir():
-        shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+        # copy, not copy2: a copied mtime can match the index, so git status misses a same-size edit (S14).
+        shutil.copytree(src, dst, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"),
+                        copy_function=shutil.copy)
 
 
 def build_workspace(scenario, agent, root):
@@ -145,6 +157,11 @@ def extract_final(agent, stdout):
                 item = o.get("item") if isinstance(o, dict) else None
                 if isinstance(item, dict) and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                     found = item["text"]
+        elif agent == "antigravity":
+            for o in _json_lines(stdout):
+                res = o.get("result") if isinstance(o, dict) and o.get("event") == "result" else None
+                if isinstance(res, dict) and isinstance(res.get("response"), str):
+                    found = res["response"]
         else:
             i = stdout.find("{")
             if i >= 0:
@@ -158,8 +175,8 @@ def extract_final(agent, stdout):
     return stdout
 
 
-def run_agent(cmd, ws):
-    env = dict(os.environ, PIP_NO_INDEX="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
+def run_agent(cmd, ws, extra_env=None):
+    env = dict(os.environ, PIP_NO_INDEX="1", PIP_DISABLE_PIP_VERSION_CHECK="1", **(extra_env or {}))
     try:
         r = subprocess.run(cmd, cwd=ws, env=env, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=TIMEOUT, stdin=subprocess.DEVNULL)
@@ -191,11 +208,21 @@ def run_scenario(scenario, agent, cli, outdir, live, keep):
         res.mkdir(parents=True, exist_ok=True)
         (res / "command.txt").write_text("cwd: %s\n%s\n" % (ws, shlex.join(cmd)), encoding="utf-8")
         (res / "prompt.txt").write_text(prompt, encoding="utf-8")
+        extra_env, home = None, root / "home"
+        if agent == "antigravity":
+            # agy has no ignore-user-config flag: a throwaway home keeps user rules, skills, MCP and hooks out.
+            # Sign-in still works because agy keeps its token in the OS credential store.
+            home.mkdir()
+            extra_env = {"USERPROFILE": str(home), "HOME": str(home)}
         if live:
-            out, err, code = run_agent(cmd, ws)
+            out, err, code = run_agent(cmd, ws, extra_env)
         else:
             out, err, code = "", "", "dry-run"
         transcript = out + ("\n--- stderr ---\n" + err if err else "")
+        # agy's session log holds the full transcript; append it so transcript rules see tool calls.
+        for log in sorted(home.glob(".gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl")):
+            transcript += "\n--- agent log %s ---\n%s" % (log.parent.parent.parent.name,
+                                                         log.read_text(encoding="utf-8", errors="replace"))
         (res / "transcript.txt").write_text(transcript, encoding="utf-8")
         (res / "final.txt").write_text(extract_final(agent, out) if live else "", encoding="utf-8")
         (res / "diff.patch").write_text(make_diff(snap, ws, root), encoding="utf-8")

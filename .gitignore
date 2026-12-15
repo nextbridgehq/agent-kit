@@ -4,5 +4,7 @@ __pycache__/
 AUDIT-REPORT-*.md
 AGENT-PLAN-*.md
 # Eval runs (transcripts hold local paths) and internal market review
-evals/results/
+evals/results/*
+# Per-agent scored summaries are published; they must hold no local paths or transcripts.
+!evals/results/*.md
 launch/

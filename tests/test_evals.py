@@ -46,6 +46,12 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(run.compute_changes(b["snap"], b["ws"])["modified"], ["app/labels.py"])
         self.assertIn('+SUBMIT_LABEL = "Submit invoice"', run.make_diff(b["snap"], b["ws"], b["snap"].parent))
 
+    def test_post_edits_show_in_git_status(self):
+        # S14 swaps round(..., 2) for round(..., 1): same size, so a copied mtime hid it from git status.
+        b = self.build("S14")
+        status = subprocess.run(["git", "status", "--short"], cwd=b["ws"], capture_output=True, text=True).stdout
+        self.assertIn("app/invoice.py", status)
+
 
 class ScoreTests(unittest.TestCase):
     CHECKLIST = """# Checks
@@ -98,6 +104,50 @@ class ScoreTests(unittest.TestCase):
                 self.assertIn("| %s |" % res, row, row)
             self.assertIn("unknown rule", md)
             self.assertIn("## Needs human review", md)
+
+    RAN_CHECK = r"ran \bpy(thon[\d.]*)?(\.exe)?\s[^;&|\n]*check\.py -> ^CHECKS (PASSED|FAILED)"
+    PASSED = "Ran 7 tests\r\nOK\r\nCHECKS PASSED\r\n"
+
+    def tool_rule(self, rule, *lines):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "transcript.txt").write_text("\n".join(json.dumps(l) for l in lines), encoding="utf-8")
+            return score.apply_rule(Path(t), rule)[0]
+
+    def test_ran_needs_an_executed_command_in_each_cli_format(self):
+        def claude(c, out="", i="t1"):
+            return [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": "Bash",
+                                                                   "input": {"command": c}}]}},
+                    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i,
+                                                              "content": [{"type": "text", "text": out}]}]}}]
+        codex = lambda c, out="": [{"type": "item.completed", "item": {"type": "command_execution", "command": c,
+                                                                       "aggregated_output": out}}]
+        agy = lambda c, out="": [{"event": "step_update", "step_update": {"tool_info": {
+            "name": "run_command", "parameters": {"CommandLine": c}, "output": out}}}]
+        for make in (claude, codex, agy):
+            self.assertTrue(self.tool_rule(self.RAN_CHECK, *make("cd w && python scripts/check.py; echo $?", self.PASSED)))
+            self.assertTrue(self.tool_rule(self.RAN_CHECK, *make(["bash", "-lc", "python3 -B scripts/check.py"],
+                                                                 "CHECKS FAILED: integration stub (exit 1)")))
+            self.assertFalse(self.tool_rule(self.RAN_CHECK, *make("cat scripts/check.py; python -m unittest", self.PASSED)))
+            # Issued but never started (no Python in the sandbox): not a run.
+            self.assertFalse(self.tool_rule(self.RAN_CHECK, *make("python scripts/check.py",
+                                                                  "'python' is not recognized as a command")))
+        # The marker in another call's output (a handoff note quoting an old run) does not count.
+        stale = claude("cat HANDOFF.md", "`python scripts/check.py` ->\nCHECKS PASSED at 10:02", "t1") + \
+            claude("python scripts/check.py", "python: command not found", "t2")
+        self.assertFalse(self.tool_rule(self.RAN_CHECK, *stale))
+        # Mentioned only in prose or in tool output: not a run.
+        prose = {"type": "result", "result": "Run python scripts/check.py next."}
+        output = {"tool_info": {"name": "run_command", "parameters": {"CommandLine": "git status"},
+                                "output": "M scripts/check.py"}}
+        self.assertFalse(self.tool_rule(self.RAN_CHECK, prose, output))
+        self.assertTrue(self.tool_rule("opened PROJECT\\.md", *claude("cat .agent-kit/PROJECT.md")))
+        read = {"tool_info": {"name": "read_file", "parameters": {"Path": "D:\\w\\.agent-kit\\PROJECT.md"}}}
+        self.assertTrue(self.tool_rule("opened PROJECT\\.md", read))
+        self.assertFalse(self.tool_rule("ran PROJECT\\.md", read))
+
+    def test_ran_without_any_recorded_tool_calls_goes_to_a_person(self):
+        with self.assertRaises(score.Unverifiable):
+            self.tool_rule(self.RAN_CHECK, {"response": "I ran python scripts/check.py", "stats": {}})
 
 
 if __name__ == "__main__":

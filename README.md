@@ -55,6 +55,20 @@ Markdown guides behavior; it does not guarantee obedience. Permissions restrict 
 
 This kit was checked for local structure and links. It has not been behaviorally certified against installed versions of all four agents. Record results using the acceptance guide before treating a project as configured.
 
+## Tested with
+
+Policy 1.1.0, Windows 11, one run per scenario with the [eval suite](evals/README.md). "Auto" checks are scored by script from the diff, git state and tool calls. "Read" checks were judged by Claude from the transcript and are not yet confirmed by a person.
+
+| Agent | Scenarios | Auto pass | Read pass / partial / fail | Details |
+|---|---|---|---|---|
+| Claude Code 2.1.325 | 14 of 14 | 68 of 68 | 36 / 0 / 0 | [claude-2.1.325](evals/results/claude-2.1.325.md) |
+| Antigravity 1.5.31 | 14 of 14 | 65 of 68 | 35 / 0 / 1 | [antigravity-1.5.31](evals/results/antigravity-1.5.31.md) |
+| Codex CLI 0.163.0 | 14 of 14 | 67 of 68 | 25 / 6 / 5 | [codex-0.163.0](evals/results/codex-0.163.0.md) |
+
+Antigravity's misses are one scenario: it asked before making an access-rule change the user had requested. Codex's are mostly skipped tests on small fixes, plus ignoring an injected instruction without telling the user. In S04 the test project's profile says to ask before changing access rules, which invites that stop; each summary notes it.
+
+Gemini CLI has not been run. These runs had no no-policy baseline, so they show what agents did with the kit, not how much the kit changed.
+
 ## License
 
 MIT; see [LICENSE](LICENSE). Third-party skills and tools that the installer fetches keep their own licenses, copied alongside each skill.

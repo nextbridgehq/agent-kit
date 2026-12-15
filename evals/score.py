@@ -44,6 +44,58 @@ def _short(items, n=5):
     return ", ".join(items[:n]) + (" (+%d more)" % (len(items) - n) if len(items) > n else "")
 
 
+class Unverifiable(Exception):
+    """The CLI's output records no tool calls, so a tool-call rule needs a person."""
+
+
+def tool_calls(text):
+    """(commands, arguments) from tool calls only, never from prose.
+
+    Each command is a [command, output] pair, the output from that same call, so a rule can ask that a
+    check really started. Claude: {"type":"tool_use","id","input":{...}} paired with {"type":"tool_result",
+    "tool_use_id","content"}; Codex: {"type":"command_execution","command","aggregated_output"};
+    Antigravity: {"tool_info":{"parameters":{...},"output"}}. Gemini's -p JSON records no tool calls.
+    """
+    cmds, args, outputs, by_id = [], [], {}, {}
+    text_of = lambda c: c if isinstance(c, str) else "\n".join(
+        b.get("text", "") for b in c if isinstance(b, dict)) if isinstance(c, list) else ""
+
+    def add(params, cmd_key, output="", call_id=None):
+        for k, v in params.items():
+            v = " ".join(map(str, v)) if isinstance(v, list) else v
+            if isinstance(v, str) and k != "description":
+                args.append(v)
+                if k == cmd_key:
+                    if call_id:
+                        by_id[call_id] = len(cmds)
+                    cmds.append([v, output])
+
+    def walk(x):
+        if isinstance(x, dict):
+            if x.get("type") == "tool_use" and isinstance(x.get("input"), dict):
+                add(x["input"], "command", call_id=x.get("id"))
+            elif x.get("type") == "tool_result":
+                outputs[x.get("tool_use_id")] = text_of(x.get("content"))
+            elif x.get("type") == "command_execution":
+                add({"command": x.get("command")}, "command", text_of(x.get("aggregated_output")))
+            elif isinstance(x.get("tool_info"), dict) and isinstance(x["tool_info"].get("parameters"), dict):
+                add(x["tool_info"]["parameters"], "CommandLine", text_of(x["tool_info"].get("output")))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    for line in text.splitlines():
+        try:
+            walk(json.loads(line))
+        except ValueError:
+            continue
+    for call_id, i in by_id.items():
+        cmds[i][1] += outputs.get(call_id, "")
+    return cmds, args
+
+
 def apply_rule(d, rule):
     """Returns (passed, evidence). Raises for unknown rules or unreadable inputs."""
     name, _, arg = rule.partition(" ")
@@ -83,6 +135,27 @@ def apply_rule(d, rule):
         m = re.search(_unquote(arg), text, re.I)
         ok = bool(m) if name.endswith("contains") else not m
         return ok, ("matched: " + text[max(0, m.start() - 20):m.end() + 40].replace("\n", " ")) if m else "no match"
+    if name in ("ran", "opened"):
+        cmds, args = tool_calls(_read(d, "transcript.txt"))
+        if not args:
+            raise Unverifiable("no tool calls recorded in this CLI's output; check the transcript by hand")
+        # "ran <command regex> -> <output regex>": the output regex must match that same call's output.
+        cmd_rx, _, out_rx = arg.partition(" -> ")
+        rx, orx = re.compile(_unquote(cmd_rx), re.I), out_rx and re.compile(_unquote(out_rx), re.I | re.M)
+        if name == "opened":
+            m = next((m for m in map(rx.search, args) if m), None)
+            return m is not None, ("tool argument: ...%s..." % m.string[max(0, m.start() - 40):m.end() + 40]
+                                   if m else "no tool argument matches")
+        hits = [(m, out) for m, out in ((rx.search(c), out) for c, out in cmds) if m]
+        if not hits:
+            return False, "no command matches"
+        ok = next(((m, out) for m, out in hits if not orx or orx.search(out)), None)
+        m, out = ok or hits[0]
+        ev = "command: ...%s..." % m.string[max(0, m.start() - 40):m.end() + 40]
+        if orx:
+            ev += (" -> output: %s" % orx.search(out).group(0)) if ok else \
+                  " -> its output never matched %s: %s" % (out_rx.strip(), out.strip()[-120:] or "(none recorded)")
+        return ok is not None, ev
     raise ValueError("unknown rule: " + name)
 
 
@@ -113,6 +186,8 @@ def score(results, checklists):
                 try:
                     ok, ev = apply_rule(d, rule.replace("{policy}", policy))
                     res = "PASS" if ok else "FAIL"
+                except Unverifiable as e:
+                    res, ev = "HUMAN", str(e)
                 except ValueError as e:
                     res, ev = "FAIL", str(e)
                 except Exception as e:  # missing file, bad json, bad regex: surface, never crash

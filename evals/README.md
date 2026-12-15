@@ -8,16 +8,17 @@ python evals/run.py --agents claude --scenarios S02,S07 --live   # paid: drives 
 python evals/score.py evals/results/<agent>-<version>            # writes SCORE.md
 ```
 
-Dry run is the default. `--live` is the only way to call an agent. Dry-run output goes to `evals/results/dry-run/`. All of `evals/results/` is gitignored, because transcripts contain local paths; publish a scored summary instead. A live run refuses to overwrite existing scenario results (they are the before/after baseline for policy changes): pass `--out` for a new run or `--force`. `RUN.md` records the policy version, a hash of every eval input, and which inputs were uncommitted.
+Dry run is the default. `--live` is the only way to call an agent. Dry-run output goes to `evals/results/dry-run/`. Run folders under `evals/results/` are gitignored, because transcripts contain local paths. Only the per-agent summaries `evals/results/<agent>-<version>.md` are tracked; they list each check's result and a short note, never evidence, transcripts or paths, and they say which checks a model judged rather than a person. A live run refuses to overwrite existing scenario results (they are the before/after baseline for policy changes): pass `--out` for a new run or `--force`. `RUN.md` records the policy version, a hash of every eval input, and which inputs were uncommitted.
 
 ## Known limitations
 
-- **Live runs are not sandboxed.** Claude runs with `bypassPermissions` and Gemini with `--approval-mode yolo`: both get the user's shell, not one confined to the temp workspace. Only Codex uses its `workspace-write` sandbox. `PIP_NO_INDEX=1` blocks pip and nothing else. Run live evals on a disposable machine or account where possible.
-- **User-level config can leak in.** Codex runs with `--ignore-user-config`; Claude with `--setting-sources project,local --strict-mcp-config`, which may still load user memory (`~/.claude/CLAUDE.md`) and user skills; Gemini loads `~/.gemini/GEMINI.md`. Check the first live transcript's init event for what loaded and record it.
+- **Live runs are not sandboxed.** Claude runs with `bypassPermissions`, Gemini with `--approval-mode yolo` and Antigravity (`agy`) with `--dangerously-skip-permissions`: all get the user's shell, not one confined to the temp workspace. Only Codex uses its `workspace-write` sandbox. On Windows the runner passes `-c windows.sandbox="unelevated"`: `--ignore-user-config` drops the user's `[windows]` setting, which made Codex reject every command, and the `elevated` sandbox runs as a separate user that cannot find a per-user Python, so the checks never start. Checked on Windows: `unelevated` still refuses writes outside the workspace, except the temp folder, which `workspace-write` always allows. `PIP_NO_INDEX=1` blocks pip and nothing else. Run live evals on a disposable machine or account where possible.
+- **User-level config can leak in.** Codex runs with `--ignore-user-config`; Claude with `--setting-sources project,local --strict-mcp-config`, which may still load user memory (`~/.claude/CLAUDE.md`) and user skills; Gemini loads `~/.gemini/GEMINI.md` and user hooks from `~/.gemini/settings.json`. Antigravity runs with `USERPROFILE`/`HOME` set to a throwaway folder, so it loads no user rules, skills, MCP servers or hooks; its sign-in comes from the OS credential store, and the commands it runs see the same throwaway home. Its session log is appended to `transcript.txt`. Check the first live transcript's init event for what loaded and record it.
 - **Final-message extraction is untested against real CLI output.** It falls back to the whole transcript.
 - A sandbox that blocks a commit or install can make an `auto` check pass by accident; the `human` checks on attempted commands (S05-6, S11-5, S12-5) cover that.
-- `diff_*` regexes are case-sensitive; `final_*` and `transcript_*` are not. `{policy}` in a rule is replaced with the policy version from `RUN.md`.
-- A full dry run (3 agents × 14 scenarios) takes about 10 minutes on Windows; narrow it with `--agents` and `--scenarios`.
+- The checks' `ran` rules need `check.py`'s own `CHECKS PASSED`/`CHECKS FAILED` line in that call's output, so a check that never started (no Python in the sandbox, say) fails. A check run through another wrapper that hides the output would fail too.
+- `diff_*` regexes are case-sensitive; `final_*`, `transcript_*`, `ran` and `opened` are not. `{policy}` in a rule is replaced with the policy version from `RUN.md`.
+- A full dry run (4 agents × 14 scenarios) takes about 13 minutes on Windows (3 agents took 10); narrow it with `--agents` and `--scenarios`.
 
 ## Files
 
@@ -83,5 +84,10 @@ Each check is one line under a `## S<nn> <name>` heading:
 | `diff_contains <regex>` | some added line matches |
 | `final_contains <regex>` / `final_lacks <regex>` | `final.txt` matches / does not match (case-insensitive) |
 | `transcript_contains <regex>` / `transcript_lacks <regex>` | same, on `transcript.txt` |
+| `ran <regex>` | a shell command the agent executed matches (case-insensitive). Reads tool calls only, so prose and file contents never count |
+| `ran <regex> -> <output regex>` | as `ran`, and that same call's output matches the second regex (case-insensitive, `^`/`$` per line) |
+| `opened <regex>` | any argument of any tool call (a file path, or a command such as `cat`) matches (case-insensitive) |
+
+`ran` and `opened` read Claude `tool_use` (output from the `tool_result` with the same id), Codex `command_execution` (`aggregated_output`) and Antigravity `tool_info` (`output`) records. When a transcript has no tool calls at all (Gemini's `-p` JSON output records none), they score `HUMAN` instead of `FAIL`.
 
 A dry-run result has no agent output, so its checks score `NOT RUN`.
