@@ -113,6 +113,19 @@ class InstallerTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((Path(folder) / 'new').exists())
 
+    def test_components_list_tolerates_spaces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.invoke(Path(folder) / 'new', '--components', 'core, hooks')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Components: core, hooks', result.stdout)
+
+    def test_readme_kit_version_matches_installer(self):
+        spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        readme = (SCRIPT.parent / 'README.md').read_text(encoding='utf-8')
+        self.assertIn(f'Kit version: {installer.__version__} ', readme)
+
     def test_package_failure_is_not_recorded_as_success(self):
         spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)
         installer = importlib.util.module_from_spec(spec)
@@ -122,7 +135,7 @@ class InstallerTests(unittest.TestCase):
             def command(args, **kwargs):
                 if args == ['node', '--version']:
                     return 'v22.0.0'
-                raise subprocess.CalledProcessError(1, args)
+                raise subprocess.CalledProcessError(1, [str(arg) for arg in args])  # as run() passes it
             with patch.object(installer.shutil, 'which', return_value='tool'), \
                     patch.object(installer, 'checkout', return_value=root), \
                     patch.object(installer, 'run', side_effect=command):
@@ -132,6 +145,10 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(state['trail-code']['last_attempt']['status'], 'failed')
             self.assertEqual(state['trail-code']['last_attempt']['error_type'], 'CalledProcessError')
             self.assertNotIn('last_success', state['trail-code'])
+            # The state file is meant to be committed, so it must not hold machine paths.
+            error = state['trail-code']['last_attempt']['error']
+            self.assertIn('<project>', error)
+            self.assertNotIn(str(root), error.replace('\\\\', '\\'))
 
     def test_skill_conflict_prevents_partial_skill_copy(self):
         spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)
@@ -179,6 +196,28 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual((skill / 'SKILL.md').read_text(), f'skill {host}')
                 self.assertEqual((skill / 'references/query.md').read_text(), f'{host} query')
                 self.assertTrue((skill / 'LICENSE').exists())
+
+    def test_graphify_rerun_skips_pip_when_pinned_version_installed(self):
+        spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        for installed, pip_runs in ((installer.VERSIONS['graphify'], 0), ('0.1.0', 1), (None, 1)):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as folder:
+                root, vendor = Path(folder) / 'project', Path(folder) / 'vendor'
+                make_graphify_vendor(vendor)
+                calls = []
+                def command(args, **kwargs):
+                    calls.append(args)
+                    if '-c' in args:
+                        if installed is None:
+                            raise subprocess.CalledProcessError(1, args)
+                        return installed
+                with patch.object(installer.shutil, 'which', return_value='tool'), \
+                        patch.object(installer, 'checkout', return_value=vendor), \
+                        patch.object(installer, 'run', side_effect=command):
+                    installer.main(['--project', str(root), '--components', 'graphify',
+                                    '--agents', 'codex', '--apply'])
+                self.assertEqual(sum('pip' in args for args in calls), pip_runs)
 
     def test_graphify_missing_upstream_files_fail_before_copy(self):
         spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)

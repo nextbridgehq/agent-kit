@@ -1,6 +1,6 @@
 # Portable Agent Kit
 
-Kit version: 1.3.1 | Policy version: 1.1.0 | Documentation checked: 2026-10-02
+Kit version: 1.4.0 | Policy version: 1.1.0 | Documentation checked: 2026-10-02
 
 A reusable, repository-local policy for Codex, Claude Code, Gemini CLI, and Antigravity. Adaptive workflow; autonomous editing and testing; approval before dependencies, commits, pushes, or deployment.
 
@@ -72,6 +72,8 @@ Gemini CLI has not been run. These runs had no no-policy baseline, so they show 
 ## License
 
 MIT; see [LICENSE](LICENSE). Third-party skills and tools that the installer fetches keep their own licenses, copied alongside each skill.
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Maintenance
 

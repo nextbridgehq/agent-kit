@@ -14,6 +14,7 @@ import sys
 import urllib.request
 import urllib.error
 
+__version__ = '1.4.0'
 KIT = Path(__file__).resolve().parent
 PINS = {
     'superpowers': ('https://github.com/obra/superpowers.git',
@@ -114,6 +115,7 @@ def write_state(path, state):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
     try:
+        temporary.unlink(missing_ok=True)  # a link planted here while npm/pip ran is removed, not followed
         temporary.write_text(json.dumps(state, indent=2) + '\n', encoding='utf-8')
         temporary.replace(path)
     except Exception:
@@ -144,6 +146,16 @@ def finish_component_attempt(state, component, attempt_id, status, **details):
 def record_component_success(state, component, attempt_id, **details):
     record = state.setdefault(component, {})
     record['last_success'] = {'id': attempt_id, 'completed_at': utc_now(), **details}
+
+
+def scrub(text, root):
+    """Error text for install-state.json, which teams commit: no absolute machine paths."""
+    text = str(text)
+    for path, label in ((root, '<project>'), (Path.home(), '~')):
+        # CalledProcessError shows the command via repr, which doubles Windows backslashes.
+        for form in (str(path).replace('\\', '\\\\'), str(path)):
+            text = text.replace(form, label)
+    return text
 
 
 def digest(path):
@@ -384,7 +396,7 @@ def probe_context7():
     try:
         init = request({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
             'protocolVersion': '2025-03-26', 'capabilities': {},
-            'clientInfo': {'name': 'portable-agent-kit-check', 'version': '1.3.1'}}})
+            'clientInfo': {'name': 'portable-agent-kit-check', 'version': __version__}}})
         headers['MCP-Protocol-Version'] = init['protocolVersion']
         request({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         result = request({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list', 'params': {}})
@@ -490,7 +502,7 @@ def main(argv=None):
     parser.add_argument('--keep-existing', action='store_true',
                         help='Preserve differing template files; requires manual policy/settings merge')
     args = parser.parse_args(argv)
-    components = list(dict.fromkeys(args.components.split(',')))
+    components = list(dict.fromkeys(part.strip() for part in args.components.split(',') if part.strip()))
     if not components or set(components) - {'core', 'context7', 'hooks', *PINS}:
         parser.error('Invalid component selection')
     if args.check_context7 and 'context7' not in components:
@@ -657,7 +669,7 @@ def main(argv=None):
                 except Exception as state_exc:
                     finish_component_attempt(state, component, attempt_id, 'state_persistence_failed',
                                              error_type=type(state_exc).__name__,
-                                             error=str(state_exc), persistence_failure=True)
+                                             error=scrub(state_exc, root), persistence_failure=True)
                     try:
                         write_state(state_path, state)
                     except Exception as retry_exc:
@@ -683,7 +695,13 @@ def main(argv=None):
                 cli = env / ('Scripts/graphify.exe' if os.name == 'nt' else 'bin/graphify')
                 if not python.exists():
                     run([sys.executable, '-m', 'venv', env])
-                run([python, '-m', 'pip', 'install', f'graphifyy=={VERSIONS["graphify"]}'])
+                try:
+                    installed = run([python, '-c', 'import importlib.metadata as m; '
+                                     'print(m.version("graphifyy"))'], capture=True)
+                except subprocess.CalledProcessError:
+                    installed = None
+                if installed != VERSIONS['graphify']:
+                    run([python, '-m', 'pip', 'install', f'graphifyy=={VERSIONS["graphify"]}'])
                 run([cli, '--help'])
             skills = copy_skills(root, vendor, component, agents, only)
             previous = state.get(component, {})
@@ -703,7 +721,7 @@ def main(argv=None):
             except Exception as state_exc:
                 finish_component_attempt(state, component, attempt_id, 'state_persistence_failed',
                                          error_type=type(state_exc).__name__,
-                                         error=str(state_exc), persistence_failure=True)
+                                         error=scrub(state_exc, root), persistence_failure=True)
                 try:
                     write_state(state_path, state)
                 except Exception as retry_exc:
@@ -715,7 +733,7 @@ def main(argv=None):
             # Preserve the last successful record while explicitly recording a failed component operation.
             if state.get(component, {}).get('last_attempt', {}).get('status') == 'in_progress':
                 finish_component_attempt(state, component, attempt_id, 'failed',
-                                         error_type=type(exc).__name__, error=str(exc))
+                                         error_type=type(exc).__name__, error=scrub(exc, root))
             try:
                 write_state(state_path, state)
             except Exception as state_exc:

@@ -55,7 +55,7 @@ DEPLOY = {
     'helm': {'install', 'upgrade', 'uninstall', 'rollback'},
     'terraform': {'apply', 'destroy', 'import'}, 'tofu': {'apply', 'destroy', 'import'},
     'pulumi': {'up', 'destroy'}, 'railway': {'up'}, 'vercel': {'deploy', '--prod', 'promote'},
-    'gh': {'release', 'merge'}, 'glab': {'release', 'merge'},
+    'gh': {'release', 'merge', '--push'}, 'glab': {'release', 'merge', '--push'},
 }
 # `deploy`/`publish` count as a deploy after one of these (npm run deploy, make publish, bash deploy.sh).
 RUNNERS = {'npm', 'pnpm', 'yarn', 'bun', 'make', 'just', 'task', 'cargo', 'poetry', 'uv', 'pdm',
@@ -116,7 +116,12 @@ def classify(command):
         return 'install', 'downloaded script piped to a shell'
     for tokens in segments(command):
         for index, token in enumerate(tokens):
-            rest = set(tokens[index + 1:])
+            after = tokens[index + 1:]
+            # `cargo run -- install`: after a subcommand, `--` starts the program's own arguments.
+            cut = after.index('--') if '--' in after else None
+            if cut is not None and any(not t.startswith('-') for t in after[:cut]):
+                after = after[:cut]
+            rest = set(after)
             found = names(token)
             for name in found:
                 if name in INSTALL_COMMANDS or rest & INSTALL.get(name, set()):

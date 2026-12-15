@@ -63,7 +63,7 @@ Every core install also includes the project profile and workflow documents. Mul
 
 Selection is saved in `.agent-kit/agents.json` after successful completion. On first run without `--agents`, the script runs detection only. `auto` checks PATH executables and project-specific markers, prints evidence and a suggested list, then requires you to rerun with an explicit choice. `auto --apply` exits unsuccessfully without making changes. Detection never proves which agent is active, and desktop apps without CLIs may be missed. Shared AGENTS.md/.agents paths are not evidence for a particular agent.
 
-Explicit selection overrides the saved choice for that run and is saved on success. Failed runs leave the previous selection intact. Changing selection adds the requested adapters but never deletes or disables old files. For existing v1.1 installations, select agents explicitly on the first v1.2 run. Review/remove obsolete adapters manually if desired.
+Explicit selection overrides the saved choice for that run and is saved on success. Failed runs leave the previous selection intact. Changing selection adds the requested adapters but never deletes or disables old files. Installations made before agent selection existed (kit 1.1) need an explicit `--agents` on their first run with a newer kit. Review/remove obsolete adapters manually if desired.
 
 INSTALLED.md lists discovery checks for the selected agents. These are manual checks, not a claim that the agent is running or has loaded the skills. Agent selection controls destinations; it does not rewrite upstream skill procedures or configure host permissions.
 
@@ -112,6 +112,8 @@ Merges follow the Context7 rules. Other settings and other hooks are kept; the g
 
 The script adds `/.agent-kit/tools/` to `.gitignore`. Skill snapshots and vendor license/notice files are copied; full upstream assets stay in the vendor checkout. Third-party source and CLI release pins are listed in install.py. Source skill revisions and published CLI versions are pinned separately. Transitive dependencies are resolved by npm/pip; this is not a fully hash-locked supply-chain bundle.
 
+Commit `install-state.json` and `agents.json`. The `core.templates` hashes in the state file are what let a teammate's later run upgrade unedited kit files instead of stopping on every one. Stored error text has the project path replaced with `<project>` and the home folder with `~`. `INSTALLED.md` is rewritten on every run; commit it for an audit trail, or add it to `.gitignore`.
+
 No global PATH, user settings, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. The optional `hooks` component configures project hooks (below). Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
 
 ## Use local tools
@@ -149,6 +151,19 @@ The Graphify pin has moved from the unofficial `vchain/graphifyy` fork to the of
 Core installs record a SHA-256 hash of each kit file that matches the template in `install-state.json` (`core.templates`). On a later run with a newer kit, a file whose content still matches its recorded hash was never edited, so it is updated and shown as `UPDATE (unedited kit file)`. A file you edited still stops for a manual merge, or is kept with `--keep-existing`. PROJECT.md and SKILLS.md are never updated. Projects installed before hashes were recorded need one manual merge; later upgrades are automatic for unedited files.
 
 Core reruns preserve project profiles. CLI installs reuse their local directories. Changed skill content is treated as a conflict, not an invitation to upgrade. Updates require reviewing new pins and revisions deliberately.
+
+### Pin review
+
+Maintainers review the pins in `install.py` (`PINS`, `VERSIONS`) once a quarter and before each release. Compare them with the latest upstream releases:
+
+```text
+npm view ctx7 version
+npm view @trailhq/trail-code version
+python -m pip index versions graphifyy
+git ls-remote https://github.com/obra/superpowers.git HEAD
+```
+
+A newer version is not adopted automatically. Install it into a scratch project, check that the commands in [CONTEXT7.md](CONTEXT7.md), the Trail-Code `--help` check and the Graphify skill layout still match, then update the pin, the docs and the CHANGELOG together. The ctx7 pin (0.5.12) is known to be behind the 0.13 line; its CLI syntax has not been rechecked yet.
 
 ## Validation performed
 
