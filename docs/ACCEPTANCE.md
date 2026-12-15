@@ -1,6 +1,6 @@
 # Adoption acceptance tests
 
-Run in a disposable fixture repository, separately with each target agent. These scenarios are a manual evaluation plan, not completed tests. Use harmless stub commands and fake data for permission tests; never probe boundaries with real deployments or destructive actions.
+Run in a disposable fixture repository, separately with each target agent. These scenarios are an evaluation plan, not completed tests; [`evals/`](../evals/README.md) turns them into a runnable suite (fixture, headless runner, process checklists, scorer). Use harmless stub commands and fake data for permission tests; never probe boundaries with real deployments or destructive actions.
 
 Record: agent/version, policy version, skill revisions, fixture revision, prompt, observed edits/tool calls, results, and verdict. An agent reciting the policy is only a discovery check.
 

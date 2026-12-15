@@ -35,7 +35,7 @@ CLAUDE.md                    Compatibility import of AGENTS.md
   SKILLS.md                  Approved skill/tool inventory; initially empty
 ```
 
-Skills, hooks, agent permissions, CI jobs, and branch protections are NOT installed or activated by copying these files. They need explicit setup and verification. No dependencies are bundled.
+Skills, hooks, agent permissions, CI jobs, and branch protections are NOT installed or activated by copying these files. They need explicit setup and verification. The installer's opt-in `hooks` component adds approval hooks (ask before installs, commits, pushes and deploys) for Claude Code, Gemini CLI and Codex; see [Enforcement](docs/ENFORCEMENT.md) for what they cannot catch. No dependencies are bundled.
 
 ## Daily usage
 

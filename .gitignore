@@ -3,3 +3,6 @@ __pycache__/
 # Internal working notes; not published.
 AUDIT-REPORT-*.md
 AGENT-PLAN-*.md
+# Eval runs (transcripts hold local paths) and internal market review
+evals/results/
+launch/

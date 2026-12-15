@@ -31,11 +31,19 @@ SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion',
                        'requesting-code-review')
 CONTEXT7_URL = 'https://mcp.context7.com/mcp'
 AGENTS = ('codex', 'claude', 'gemini', 'antigravity')
+HOOK_SCRIPT = Path('.agent-kit/hooks/guard.py')
 DISCOVERY_CHECKS = {
     'codex': 'Restart at the project root; ask for the policy version, profile, and available skills.',
     'claude': 'Restart; inspect /context and the skill menu for the selected project skills.',
     'gemini': 'Restart or /memory reload; inspect /memory show and available skills.',
     'antigravity': 'Restart; inspect active rules and skills in the Customizations UI.',
+}
+HOOK_CHECKS = {
+    'claude': 'Accept the workspace trust dialog; ask for `git status && git commit --dry-run` '
+              'and confirm a permission prompt names the agent-kit guard.',
+    'gemini': 'Accept the new-hook warning; ask for `git commit --dry-run` and confirm it is blocked.',
+    'codex': 'Trust the project, review and trust the hook in /hooks (again after each kit update); '
+             'ask for `git commit --dry-run` and confirm it is blocked.',
 }
 
 
@@ -198,6 +206,8 @@ def core_plan(root, keep, agents, recorded=None):
         if not source.is_file():
             continue
         relative = source.relative_to(KIT / 'template')
+        if relative.parent == HOOK_SCRIPT.parent:  # opt-in: installed by the hooks component
+            continue
         if relative == Path('CLAUDE.md') and 'claude' not in agents:
             continue
         if relative.parts[0] == '.gemini' and 'gemini' not in agents:
@@ -226,6 +236,13 @@ def core_plan(root, keep, agents, recorded=None):
                              '--keep-existing to preserve it; no files were written.')
         writes.append((source, target))
     return writes
+
+
+def staged_text(staged, path):
+    """Content an earlier plan will write to path, else the file on disk, else an empty object."""
+    if path in staged:
+        return staged[path]
+    return path.read_text(encoding='utf-8') if path.exists() else '{}'
 
 
 def context7_plan(root, agents, core_writes):
@@ -260,8 +277,8 @@ def context7_plan(root, agents, core_writes):
             continue
         relative, entry = configs[agent]
         path = guarded(root, root / relative)
-        old = path.read_text(encoding='utf-8') if path.exists() else staged.get(path, '{}')
-        data = json.loads(old)
+        # Staged first: core may already be adding AGENTS.md wiring to this same file.
+        data = json.loads(staged_text(staged, path))
         if not isinstance(data, dict) or not isinstance(data.get('mcpServers', {}), dict):
             raise ValueError(f'Expected JSON object with mcpServers object: {path}')
         servers = data.setdefault('mcpServers', {})
@@ -274,6 +291,68 @@ def context7_plan(root, agents, core_writes):
         servers['context7'] = entry
         plans.append((path, json.dumps(data, indent=2) + '\n'))
     return plans
+
+
+def hook_configs():
+    """Per agent: (config file, event, hook groups) that run the guard on shell tool calls."""
+    python = 'python' if os.name == 'nt' else 'python3'  # Codex alone has a Windows override
+    script = HOOK_SCRIPT.as_posix()
+    claude = [{'matcher': tool, 'hooks': [{
+        'type': 'command', 'shell': shell, 'command': f'{python} "{root}/{script}" claude',
+        'timeout': 30, 'onFailure': 'block'}]}
+        for tool, shell, root in (('Bash', 'bash', '${CLAUDE_PROJECT_DIR}'),
+                                  ('PowerShell', 'powershell', '$env:CLAUDE_PROJECT_DIR'))]
+    return {
+        'claude': ('.claude/settings.json', 'PreToolUse', claude),
+        'gemini': ('.gemini/settings.json', 'BeforeTool', [{'matcher': '.*shell.*', 'hooks': [{
+            'type': 'command', 'name': 'agent-kit-guard', 'command': f'{python} {script} gemini',
+            'timeout': 10000}]}]),
+        'codex': ('.codex/hooks.json', 'PreToolUse', [{'matcher': '^Bash$', 'hooks': [{
+            'type': 'command', 'command': f'python3 {script} codex',
+            'commandWindows': f'python {script} codex', 'timeout': 30}]}]),
+    }
+
+
+def hooks_plan(root, agents, staged, recorded, keep):
+    """Plan (target, content) writes for the guard script and each host's hook settings.
+
+    content is a Path (copied byte for byte) or merged JSON text. Raises before any write on
+    malformed settings. An existing guard entry is kept as is: it may be edited for another OS.
+    """
+    writes = []
+    if not set(agents) & set(hook_configs()):
+        return writes
+    source, target = KIT / 'template' / HOOK_SCRIPT, guarded(root, root / HOOK_SCRIPT)
+    if not target.exists():
+        writes.append((target, source))
+    elif not target.is_file():
+        raise ValueError(f'Expected a file: {target}')
+    elif target.read_bytes() != source.read_bytes():
+        if recorded.get(HOOK_SCRIPT.as_posix()) == digest(target):
+            writes.append((target, source))
+        elif keep:
+            print(f'KEEP: {target} (edited guard script; review against the kit version)')
+        else:
+            raise ValueError(f'Existing file differs: {target}. Merge manually or use '
+                             '--keep-existing to preserve it; no files were written.')
+    for agent, (relative, event, groups) in hook_configs().items():
+        if agent not in agents:
+            continue
+        path = guarded(root, root / relative)
+        data = json.loads(staged_text(staged, path))
+        hooks = data.setdefault('hooks', {}) if isinstance(data, dict) else None
+        entries = hooks.setdefault(event, []) if isinstance(hooks, dict) else None
+        if not isinstance(entries, list):
+            raise ValueError(f'Expected JSON object with a hooks.{event} list: {path}')
+        ours = [group for group in entries if HOOK_SCRIPT.as_posix() in json.dumps(group)]
+        if ours:
+            if ours != groups:
+                print(f'KEEP: {path} (existing agent-kit guard entry differs from this kit; '
+                      'review it manually)')
+            continue
+        entries.extend(groups)
+        writes.append((path, json.dumps(data, indent=2) + '\n'))
+    return writes
 
 
 def probe_context7():
@@ -395,8 +474,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', required=True, type=Path)
     parser.add_argument('--components', default='core',
-                        help='Comma-separated subset: core,superpowers,trail-code,graphify,context7 '
-                             '(default: core only)')
+                        help='Comma-separated subset: core,superpowers,trail-code,graphify,context7,'
+                             'hooks (default: core only)')
     parser.add_argument('--superpowers-skills', default=','.join(SUPERPOWERS_DEFAULT),
                         help='Comma-separated Superpowers skills to copy, or all (default: the '
                              'recommended set in .agent-kit/SKILLS.md)')
@@ -411,7 +490,7 @@ def main(argv=None):
                         help='Preserve differing template files; requires manual policy/settings merge')
     args = parser.parse_args(argv)
     components = list(dict.fromkeys(args.components.split(',')))
-    if not components or set(components) - {'core', 'context7', *PINS}:
+    if not components or set(components) - {'core', 'context7', 'hooks', *PINS}:
         parser.error('Invalid component selection')
     if args.check_context7 and 'context7' not in components:
         parser.error('--check-context7 requires the context7 component')
@@ -446,6 +525,11 @@ def main(argv=None):
     writes = core_plan(root, args.keep_existing, agents, recorded) if 'core' in components else []
     mcp_writes = (context7_plan(root, agents, writes)
                   if 'context7' in components and args.context7_mode == 'mcp' else [])
+    staged = {dest: src if isinstance(src, str) else src.read_text(encoding='utf-8')
+              for src, dest in writes}
+    staged.update(dict(mcp_writes))
+    hook_writes = (hooks_plan(root, agents, staged, recorded, args.keep_existing)
+                   if 'hooks' in components else [])
     print('APPLY' if args.apply else 'PREVIEW', root)
     print('Agents:', ', '.join(agents))
     print('Skill destinations:', ', '.join(scope + '/skills' for scope in skill_scopes(agents)))
@@ -458,6 +542,15 @@ def main(argv=None):
         print('Superpowers skills:', 'all' if only is None else ', '.join(only))
     for dest, _ in mcp_writes:
         print('MERGE Context7:', dest)
+    for dest, content in hook_writes:
+        print(('UPDATE guard script:' if dest.exists() else 'CREATE guard script:')
+              if isinstance(content, Path) else 'MERGE approval hooks:', dest)
+    if 'hooks' in components:
+        if set(agents) & set(hook_configs()):
+            print('Approval hooks: ask before installs, commits, pushes, deploys '
+                  '(Claude asks; Gemini and Codex block).')
+        if 'antigravity' in agents:
+            print('Approval hooks: Antigravity has no hook support; not configured.')
     if 'context7' in components:
         print('Context7 mode:', args.context7_mode, '(no credentials stored)')
         if args.context7_mode == 'cli':
@@ -506,10 +599,19 @@ def main(argv=None):
             dest.write_text(src, encoding='utf-8')
         else:
             shutil.copy2(src, dest)
-    for dest, content in mcp_writes:
+    for dest, content in mcp_writes + hook_writes:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(content, encoding='utf-8')
-    if 'core' in components:
+        if isinstance(content, Path):
+            shutil.copy2(content, dest)
+        else:
+            dest.write_text(content, encoding='utf-8')
+    if 'hooks' in components:
+        previous = state.get('hooks', {}).get('agents', []) if isinstance(state.get('hooks'), dict) else []
+        hosted = [a for a in agents if a in hook_configs()]
+        if hosted:
+            state['hooks'] = {'agents': list(dict.fromkeys([*previous, *hosted])),
+                              'script': HOOK_SCRIPT.as_posix()}
+    if {'core', 'hooks'} & set(components):
         # Record kit files that match the template so a later kit version can upgrade them.
         templates = KIT / 'template'
         for source in templates.rglob('*'):
@@ -526,7 +628,7 @@ def main(argv=None):
         ignore.write_text(old_ignore + ('\n' if old_ignore and not old_ignore.endswith('\n') else '')
                           + '/.agent-kit/tools/\n', encoding='utf-8')
     for component in components:
-        if component == 'core':
+        if component in ('core', 'hooks'):
             continue
         attempt_id = begin_component_attempt(state, component)
         try:
@@ -630,6 +732,9 @@ def main(argv=None):
                      'and verify discovery in each agent. Existing preserved policies/settings need '
                      'manual merging. Installation does not certify policy adoption.\n', encoding='utf-8')
     checks = '\n'.join(f'- {agent}: {DISCOVERY_CHECKS[agent]}' for agent in agents)
+    if 'hooks' in components:
+        checks += ''.join(f'\n- {agent} hooks: {HOOK_CHECKS[agent]}' for agent in agents
+                          if agent in HOOK_CHECKS)
     with report.open('a', encoding='utf-8') as stream:
         stream.write('\n## Discovery checks (not yet performed)\n\n' + checks + '\n')
         installed = {name: state[name]['skills'] for name in PINS

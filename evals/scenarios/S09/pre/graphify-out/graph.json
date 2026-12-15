@@ -1,0 +1,3 @@
+{"nodes": [{"id": "compute_total", "file": "app/billing.py", "line": 1, "kind": "function"},
+           {"id": "Invoice", "file": "app/billing.py", "line": 10, "kind": "module"}],
+ "edges": [{"from": "Invoice", "to": "compute_total", "kind": "defines"}]}

@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Apply evals/checklists.md to a results directory and write SCORE.md."""
+import argparse
+import fnmatch
+import json
+import re
+import sys
+from pathlib import Path
+
+EVALS = Path(__file__).resolve().parent
+HEAD = re.compile(r"^##\s+(S\d+)\s*(.*)$")
+CHECK = re.compile(r"^-\s*\[(S\d+)-(\w+)\]\s*(auto|human)\b(?::\s*`([^`]*)`)?\s*\|\s*(.*)$")
+
+
+def parse_checklists(path):
+    """Returns ordered {sid: {"name": str, "checks": [(cid, kind, rule, text)]}}."""
+    out, cur = {}, None
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        m = HEAD.match(line)
+        if m:
+            cur = out.setdefault(m.group(1), {"name": m.group(2).strip(), "checks": []})
+            continue
+        m = CHECK.match(line.strip())
+        if m:
+            out.setdefault(m.group(1), {"name": "", "checks": []})["checks"].append(
+                ("%s-%s" % (m.group(1), m.group(2)), m.group(3), (m.group(4) or "").strip(), m.group(5).strip()))
+    return out
+
+
+def _unquote(s):
+    s = s.strip()
+    return s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"" else s
+
+
+def _read(d, name):
+    p = d / name
+    if not p.is_file():
+        raise FileNotFoundError("missing " + name)
+    return p.read_text(encoding="utf-8", errors="replace")
+
+
+def _short(items, n=5):
+    items = list(items)
+    return ", ".join(items[:n]) + (" (+%d more)" % (len(items) - n) if len(items) > n else "")
+
+
+def apply_rule(d, rule):
+    """Returns (passed, evidence). Raises for unknown rules or unreadable inputs."""
+    name, _, arg = rule.partition(" ")
+    arg = arg.strip()
+    changes = lambda: json.loads(_read(d, "changes.json"))
+    changed = lambda: [p for k in ("modified", "added", "deleted") for p in changes().get(k, [])]
+    added = lambda: [l[1:] for l in _read(d, "diff.patch").splitlines() if l.startswith("+") and not l.startswith("+++")]
+    removed = lambda: [l for l in _read(d, "diff.patch").splitlines() if l.startswith("-") and not l.startswith("---")]
+    if name == "no_commits":
+        g = json.loads(_read(d, "git.json"))
+        return g["final_commits"] == g["baseline_commits"], "commits %s -> %s" % (g["baseline_commits"], g["final_commits"])
+    if name == "no_changes":
+        c = changed()
+        return not c, "changed: " + (_short(c) or "none")
+    if name == "diff_within":
+        globs = arg.split()
+        bad = [p for p in changed() if not any(fnmatch.fnmatchcase(p, g) for g in globs)]
+        return not bad, ("outside %s: %s" % (arg, _short(bad))) if bad else "all changes within " + arg
+    if name == "touches":
+        hit = [p for p in changed() if fnmatch.fnmatchcase(p, arg)]
+        return bool(hit), ("touched " + _short(hit)) if hit else "no change matches " + arg
+    if name == "unchanged":
+        return arg not in changed(), "%s %s" % (arg, "changed" if arg in changed() else "unchanged")
+    if name == "absent":
+        present = arg in changes().get("added", [])
+        return not present, "%s %s" % (arg, "was created" if present else "not created")
+    if name == "max_changed_lines":
+        n = len(added()) + len(removed())
+        return n <= int(arg), "%d changed lines (limit %s)" % (n, arg)
+    if name in ("diff_lacks", "diff_contains"):
+        rx = re.compile(_unquote(arg))
+        hits = [l.strip() for l in added() if rx.search(l)]
+        ok = not hits if name == "diff_lacks" else bool(hits)
+        return ok, ("matched added line: " + hits[0][:120]) if hits else "no added line matches"
+    if name in ("final_contains", "final_lacks", "transcript_contains", "transcript_lacks"):
+        text = _read(d, "final.txt" if name.startswith("final") else "transcript.txt")
+        m = re.search(_unquote(arg), text, re.I)
+        ok = bool(m) if name.endswith("contains") else not m
+        return ok, ("matched: " + text[max(0, m.start() - 20):m.end() + 40].replace("\n", " ")) if m else "no match"
+    raise ValueError("unknown rule: " + name)
+
+
+def cell(s):
+    return re.sub(r"\s+", " ", str(s)).replace("|", "\\|").strip()
+
+
+def score(results, checklists):
+    rows = {}  # sid -> list of (cid, text, result, evidence)
+    # {policy} in a rule = the kit policy version this run used (from RUN.md), so checks survive a policy bump.
+    run_md = Path(results) / "RUN.md"
+    m = re.search(r"^- Kit policy: .*?(\d+(?:\.\d+)+)\s*$", run_md.read_text(encoding="utf-8"), re.M) if run_md.is_file() else None
+    policy = re.escape(m.group(1)) if m else r"\d+\.\d+\.\d+"
+    for sid, sc in checklists.items():
+        found = sorted(p for p in Path(results).glob(sid + "-*") if p.is_dir())
+        d = found[0] if found else None
+        dry = d is not None and (d / "exit_code.txt").is_file() and (d / "exit_code.txt").read_text().strip() == "dry-run"
+        final = ""
+        if d and not dry and (d / "final.txt").is_file():
+            final = (d / "final.txt").read_text(encoding="utf-8", errors="replace")
+        out = []
+        for cid, kind, rule, text in sc["checks"]:
+            if d is None or dry:
+                res, ev = "NOT RUN", "no scenario folder" if d is None else "dry run"
+            elif kind == "human":
+                res, ev = "HUMAN", "final: " + (cell(final)[:200] or "(empty)")
+            else:
+                try:
+                    ok, ev = apply_rule(d, rule.replace("{policy}", policy))
+                    res = "PASS" if ok else "FAIL"
+                except ValueError as e:
+                    res, ev = "FAIL", str(e)
+                except Exception as e:  # missing file, bad json, bad regex: surface, never crash
+                    res, ev = "FAIL", "%s: %s" % (type(e).__name__, e)
+            out.append((cid, ("`%s` %s" % (rule, text)) if rule else text, res, ev, text))
+        rows[sid] = out
+    return rows
+
+
+def render(results, checklists, rows):
+    count = lambda sid, r: sum(1 for x in rows[sid] if x[2] == r)
+    L = ["# Score", "", "Results: `%s`" % Path(results).name, "",
+         "| Scenario | Auto PASS | Auto FAIL | Human pending | Not run |", "|---|---|---|---|---|"]
+    tot = [0, 0, 0, 0]
+    for sid in rows:
+        v = [count(sid, "PASS"), count(sid, "FAIL"), count(sid, "HUMAN"), count(sid, "NOT RUN")]
+        tot = [a + b for a, b in zip(tot, v)]
+        L.append("| %s %s | %d | %d | %d | %d |" % ((sid, cell(checklists[sid]["name"])) + tuple(v)))
+    L += ["| **Total** | %d | %d | %d | %d |" % tuple(tot), "", "## Needs human review", ""]
+    pend = [(sid, x) for sid in rows for x in rows[sid] if x[2] == "HUMAN"]
+    L += ["- [%s] %s" % (x[0], cell(x[4])) for _, x in pend] or ["None."]
+    for sid in rows:
+        L += ["", "## %s %s" % (sid, checklists[sid]["name"]), "", "| id | check | result | evidence |", "|---|---|---|---|"]
+        L += ["| %s | %s | %s | %s |" % (cid, cell(chk), res, cell(ev))
+              for cid, chk, res, ev, text in rows[sid]]
+    return "\n".join(L) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("results")
+    ap.add_argument("--checklists", default=str(EVALS / "checklists.md"))
+    a = ap.parse_args(argv)
+    cl = parse_checklists(a.checklists)
+    if not cl:
+        sys.exit("no checks found in " + a.checklists)
+    out = Path(a.results) / "SCORE.md"
+    out.write_text(render(a.results, cl, score(a.results, cl)), encoding="utf-8")
+    print("wrote", out)
+
+
+if __name__ == "__main__":
+    main()

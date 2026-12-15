@@ -32,7 +32,7 @@ python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agen
 python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agents all --components core,superpowers,trail-code,graphify --apply
 ```
 
-Quote paths containing spaces. Component choices are `core,superpowers,trail-code,graphify,context7`; select any comma-separated subset. The default is `core` only; every third-party component is opt-in.
+Quote paths containing spaces. Component choices are `core,superpowers,trail-code,graphify,context7,hooks`; select any comma-separated subset. The default is `core` only; every third-party component is opt-in.
 
 Superpowers copies only the recommended set from `.agent-kit/SKILLS.md` by default: systematic-debugging, verification-before-completion, brainstorming, writing-plans, executing-plans, test-driven-development and requesting-code-review. It leaves out `using-superpowers`, which requires a skill check before every reply and conflicts with the Lean route. Choose others with `--superpowers-skills name,name`, or `--superpowers-skills all` for the whole catalog. Unknown names stop before any skill is copied. Installed skills are listed in `.agent-kit/INSTALLED.md`; they are not approved until recorded in SKILLS.md.
 
@@ -78,6 +78,24 @@ Existing agent adapters are wired, not replaced, with or without `--keep-existin
 
 Skill-name collisions also stop instead of overwriting. Inspect and resolve the specific conflicting directory, including global/plugin duplicates, before retrying. Do not use force deletion as a default remedy.
 
+## Approval hooks
+
+```powershell
+python install.py --project D:/Projects/my-project --agents claude,gemini,codex --components core,hooks          # preview
+python install.py --project D:/Projects/my-project --agents claude,gemini,codex --components core,hooks --apply
+```
+
+`hooks` copies `.agent-kit/hooks/guard.py`, then merges a shell-command hook into each selected agent's project settings:
+
+| Agent | File | Event and matcher |
+|---|---|---|
+| Claude | `.claude/settings.json` | `PreToolUse`, `Bash` and `PowerShell`; asks |
+| Gemini CLI | `.gemini/settings.json` | `BeforeTool`, `.*shell.*`; blocks |
+| Codex | `.codex/hooks.json` | `PreToolUse`, `^Bash$`; blocks |
+| Antigravity | none | no hook support; not configured |
+
+Merges follow the Context7 rules. Other settings and other hooks are kept; the guard entry is appended. A rerun changes nothing. An existing guard entry (one that runs `.agent-kit/hooks/guard.py`) is kept as is and reported as `KEEP` when it differs from this kit's, so a command edited for another OS survives reruns; review it after kit upgrades. A `hooks` value that is not an object, an event that is not a list, or malformed JSON stops the run before any file is written. `guard.py` upgrades like other kit files: unedited copies update, edited ones stop (or are kept with `--keep-existing`). `core` alone never installs the guard. Each host needs a trust step before its hook runs; INSTALLED.md lists them. See [Enforcement](ENFORCEMENT.md) for the rules and what they cannot catch.
+
 ## Installed layout
 
 ```text
@@ -89,11 +107,12 @@ Skill-name collisions also stop instead of overwriting. Inspect and resolve the 
 .agent-kit/install-state.json   Installation history and current component attempt/success state
 .agent-kit/agents.json          Saved explicit agent selection
 .agent-kit/INSTALLED.md          Follow-up instructions
+.agent-kit/hooks/guard.py        Approval guard (hooks component only)
 ```
 
 The script adds `/.agent-kit/tools/` to `.gitignore`. Skill snapshots and vendor license/notice files are copied; full upstream assets stay in the vendor checkout. Third-party source and CLI release pins are listed in install.py. Source skill revisions and published CLI versions are pinned separately. Transitive dependencies are resolved by npm/pip; this is not a fully hash-locked supply-chain bundle.
 
-No global PATH, user settings, hooks, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
+No global PATH, user settings, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. The optional `hooks` component configures project hooks (below). Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
 
 ## Use local tools
 
