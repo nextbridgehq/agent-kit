@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+# Internal working notes; not published.
+AUDIT-REPORT-*.md
+AGENT-PLAN-*.md
