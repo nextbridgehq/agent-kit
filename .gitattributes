@@ -1,0 +1,2 @@
+# Keep kit files LF on every OS: install.py hashes template bytes to detect unedited files on upgrade.
+* text=auto eol=lf
