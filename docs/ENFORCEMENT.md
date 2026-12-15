@@ -41,6 +41,8 @@ The guard checks every simple command in a line (`;`, `&&`, `|`, `$(…)`), incl
 
 On Gemini and Codex, approval means the user runs the command, or explicitly allows it for the session by disabling hooks. No flag or environment variable lets the agent approve itself, because the agent could set it.
 
+The guard asks even when the user has already named the action in chat. `AGENTS.md` treats a named request as authorization, but the hook sees only the command, not the conversation, so the user still gets one prompt. In a headless run (`claude -p`, CI) nobody can answer that prompt, so the call is denied and the agent stops; checked with Claude Code 2.1.325 in default permission mode on the PowerShell tool. For an unattended run that must install, commit, push or deploy, run that step yourself beforehand or leave out the `hooks` component.
+
 Codex hooks live in `.codex/hooks.json`, the documented project location. Inline `[hooks]` in a project `config.toml` is less clearly documented. Codex loads project hooks only in a trusted project, after you review and trust them in `/hooks`; a changed hook needs re-trust. Gemini warns on a new or changed project hook and then runs it. Claude Code holds project hooks until the workspace trust dialog is accepted.
 
 ### What the hooks cannot catch

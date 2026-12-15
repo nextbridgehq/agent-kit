@@ -15,6 +15,7 @@ Policy version unchanged (1.1.0).
 - Template bytecode caches (`__pycache__`) are never installed.
 - Guard: `gh repo create … --push` needs approval; `cargo run -- install` no longer does.
 - Docs: what to commit from `.agent-kit/`, and a quarterly pin review.
+- Docs: the guard asks even for an action the user named, and headless runs turn that ask into a denial.
 
 ## 1.3.1
 
