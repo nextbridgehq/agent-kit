@@ -1,0 +1,662 @@
+#!/usr/bin/env python3
+"""Portable kit installer. Preview by default; no global installs or indexing."""
+import argparse
+import hashlib
+import json
+from datetime import datetime, timezone
+import uuid
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import urllib.request
+import urllib.error
+
+KIT = Path(__file__).resolve().parent
+PINS = {
+    'superpowers': ('https://github.com/obra/superpowers.git',
+                   '8ca22dba9a94f28898bbce59f2537ff4d87c747d'),
+    'trail-code': ('https://github.com/trailhq/Trail-Code.git',
+                   '79c3b288cffd4719dcdce683f0d2a1a96c583578'),
+    # Official repository of the PyPI graphifyy package; commit of tag v0.9.73 (matches VERSIONS).
+    'graphify': ('https://github.com/Graphify-Labs/graphify.git',
+                 'ef4450d9c28acb2b8cdc22d369c1777b77148eef'),
+}
+VERSIONS = {'trail-code': '0.30.5', 'graphify': '0.9.73', 'context7': '0.5.12'}
+# The template SKILLS.md recommended set; `--superpowers-skills all` copies the whole catalog.
+SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion', 'brainstorming',
+                       'writing-plans', 'executing-plans', 'test-driven-development',
+                       'requesting-code-review')
+CONTEXT7_URL = 'https://mcp.context7.com/mcp'
+AGENTS = ('codex', 'claude', 'gemini', 'antigravity')
+DISCOVERY_CHECKS = {
+    'codex': 'Restart at the project root; ask for the policy version, profile, and available skills.',
+    'claude': 'Restart; inspect /context and the skill menu for the selected project skills.',
+    'gemini': 'Restart or /memory reload; inspect /memory show and available skills.',
+    'antigravity': 'Restart; inspect active rules and skills in the Customizations UI.',
+}
+
+
+def skill_scopes(agents):
+    scopes = []
+    if any(agent != 'claude' for agent in agents):
+        scopes.append('.agents')
+    if 'claude' in agents:
+        scopes.append('.claude')
+    return scopes
+
+
+def select_agents(root, requested):
+    saved = guarded(root, root / '.agent-kit/agents.json')
+    if requested is None and saved.exists():
+        data = json.loads(saved.read_text(encoding='utf-8'))
+        agents = data.get('agents') if isinstance(data, dict) else None
+        if (not isinstance(agents, list) or not agents
+                or any(not isinstance(a, str) or a not in AGENTS for a in agents)):
+            raise ValueError(f'Invalid saved agent selection: {saved}')
+        print('Using saved agent selection:', ', '.join(agents))
+        return list(dict.fromkeys(agents))
+    if requested is None or requested == 'auto':
+        print('AUTO: evidence suggests installed/configured agents, not the active coding agent.')
+        hints = {'codex': ('.codex',), 'claude': ('CLAUDE.md', '.claude'),
+                 'gemini': ('GEMINI.md', '.gemini'), 'antigravity': ('.agent',)}
+        suggested = []
+        for agent in AGENTS:
+            evidence = []
+            executable = shutil.which(agent)
+            if executable:
+                evidence.append(f'executable: {executable}')
+            for hint in hints[agent]:
+                if (root / hint).exists():
+                    evidence.append(f'project marker: {hint}')
+            if evidence:
+                suggested.append(agent)
+                print(f'  {agent}: ' + '; '.join(evidence))
+        if not suggested:
+            print('  No agent-specific evidence found. Desktop apps may not expose a CLI.')
+        print('AGENTS.md and .agents/ are shared; they do not identify a particular agent.')
+        print('Markers may be stale or created by an earlier installer; review the suggestion.')
+        if suggested:
+            print('Suggested selection: --agents ' + ','.join(suggested))
+        print('Choose --agents codex,claude,gemini,antigravity or --agents all explicitly.')
+        return None
+    agents = list(dict.fromkeys(part.strip().lower() for part in requested.split(',')))
+    if agents == ['all']:
+        return list(AGENTS)
+    if not agents or any(agent not in AGENTS for agent in agents):
+        raise ValueError('Invalid --agents; choose codex,claude,gemini,antigravity, all, or auto.')
+    return agents
+
+
+def run(command, cwd=None, capture=False):
+    print('RUN:', subprocess.list2cmdline([str(x) for x in command]), flush=True)
+    result = subprocess.run([str(x) for x in command], cwd=cwd, check=True,
+                            text=True, stdout=subprocess.PIPE if capture else None)
+    return result.stdout.strip() if capture else None
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def write_state(path, state):
+    """Persist installer state atomically so a failed write cannot truncate the prior record."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.tmp')
+    try:
+        temporary.write_text(json.dumps(state, indent=2) + '\n', encoding='utf-8')
+        temporary.replace(path)
+    except Exception:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def begin_component_attempt(state, component):
+    record = state.setdefault(component, {})
+    attempt_id = uuid.uuid4().hex
+    record['last_attempt'] = {
+        'id': attempt_id,
+        'started_at': utc_now(),
+        'status': 'in_progress',
+    }
+    return attempt_id
+
+
+def finish_component_attempt(state, component, attempt_id, status, **details):
+    record = state.setdefault(component, {})
+    attempt = record.setdefault('last_attempt', {})
+    attempt.update({'id': attempt_id, 'completed_at': utc_now(), 'status': status, **details})
+
+
+def record_component_success(state, component, attempt_id, **details):
+    record = state.setdefault(component, {})
+    record['last_success'] = {'id': attempt_id, 'completed_at': utc_now(), **details}
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def is_link(path):
+    """Symlink or Windows junction; Path.is_junction only exists from Python 3.12."""
+    try:
+        return path.is_symlink() or os.lstat(path).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except (FileNotFoundError, NotADirectoryError, AttributeError):  # no st_reparse_tag off Windows
+        return False
+
+
+def guarded(root, path):
+    # Reject links/junctions even when they currently resolve within the project.
+    current = path
+    while current != root:
+        if is_link(current):
+            raise ValueError(f'Refusing linked destination: {current}')
+        if current.parent == current:
+            raise ValueError(f'Destination outside project: {path}')
+        current = current.parent
+    if not path.resolve().is_relative_to(root):
+        raise ValueError(f'Destination escapes project: {path}')
+    return path
+
+
+def wire_adapter(relative, text):
+    """Return adapter text that loads AGENTS.md, or None when it already does."""
+    if relative == Path('CLAUDE.md'):
+        # Claude Code reads only CLAUDE.md when both files exist, so it must import AGENTS.md.
+        if any(line.strip() in ('@AGENTS.md', '@./AGENTS.md') for line in text.splitlines()):
+            return None
+        return (text + '\n' if text and not text.endswith('\n') else text) + '@AGENTS.md\n'
+    data = json.loads(text)
+    context = data.get('context', {}) if isinstance(data, dict) else None
+    if not isinstance(context, dict):
+        raise ValueError(f'Expected JSON object with a context object: {relative}')
+    # Unset fileName means Gemini's default GEMINI.md; keep it so existing rules stay loaded.
+    names = context.get('fileName', 'GEMINI.md')
+    names = [names] if isinstance(names, str) else names
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError(f'Expected context.fileName to be a string or list of strings: {relative}')
+    if 'AGENTS.md' in names:
+        return None
+    data['context'] = {**context, 'fileName': [*names, 'AGENTS.md']}
+    return json.dumps(data, indent=2) + '\n'
+
+
+def core_plan(root, keep, agents, recorded=None):
+    """Plan (source, target) writes; a str source is merged adapter text, a Path is a template copy.
+
+    recorded maps template paths to the hash of the copy installed earlier, so files the
+    user never edited can be upgraded while edited ones still stop for a manual merge.
+    """
+    recorded = recorded or {}
+    writes = []
+    for source in sorted((KIT / 'template').rglob('*')):
+        if not source.is_file():
+            continue
+        relative = source.relative_to(KIT / 'template')
+        if relative == Path('CLAUDE.md') and 'claude' not in agents:
+            continue
+        if relative.parts[0] == '.gemini' and 'gemini' not in agents:
+            continue
+        target = guarded(root, root / source.relative_to(KIT / 'template'))
+        if target.exists():
+            if not target.is_file():
+                raise ValueError(f'Expected a file: {target}')
+            if source.read_bytes() == target.read_bytes():
+                continue
+            if relative in (Path('CLAUDE.md'), Path('.gemini/settings.json')):
+                # Additive merge, also under --keep-existing: a kept adapter must still load the policy.
+                merged = wire_adapter(relative, target.read_text(encoding='utf-8'))
+                if merged is not None:
+                    writes.append((merged, target))
+                continue
+            if (target.name not in ('PROJECT.md', 'SKILLS.md')
+                    and recorded.get(relative.as_posix()) == digest(target)):
+                writes.append((source, target))
+                continue
+            # These files belong to the project after initial adoption.
+            if target.name in ('PROJECT.md', 'SKILLS.md') or keep:
+                print(f'KEEP: {target} (manual policy/settings review required)')
+                continue
+            raise ValueError(f'Existing file differs: {target}. Merge manually or use '
+                             '--keep-existing to preserve it; no files were written.')
+        writes.append((source, target))
+    return writes
+
+
+def context7_plan(root, agents, core_writes):
+    """Preflight all configurations before any project mutation."""
+    staged = {dest: src if isinstance(src, str) else src.read_text(encoding='utf-8')
+              for src, dest in core_writes}
+    plans = []
+    configs = {'claude': ('.mcp.json', {'type': 'http', 'url': CONTEXT7_URL}),
+               'gemini': ('.gemini/settings.json', {'httpUrl': CONTEXT7_URL}),
+               'antigravity': ('.agents/mcp_config.json', {'serverUrl': CONTEXT7_URL})}
+    for agent in agents:
+        if agent == 'codex':
+            path = guarded(root, root / '.codex/config.toml')
+            old = path.read_text(encoding='utf-8') if path.exists() else ''
+            block = f'\n[mcp_servers.context7]\nurl = "{CONTEXT7_URL}"\n'
+            if old:
+                try:
+                    import tomllib
+                except ImportError:
+                    raise ValueError('Python 3.11+ required to safely merge existing Codex TOML.')
+                data = tomllib.loads(old)
+                servers = data.get('mcp_servers', {})
+                if not isinstance(servers, dict):
+                    raise ValueError(f'Invalid mcp_servers in {path}')
+                if 'context7' in servers:
+                    entry = servers['context7']
+                    if not isinstance(entry, dict) or entry.get('url') != CONTEXT7_URL or 'command' in entry:
+                        raise ValueError(f'Conflicting Context7 configuration: {path}')
+                    continue
+                tomllib.loads(old + block)
+            plans.append((path, old + block))
+            continue
+        relative, entry = configs[agent]
+        path = guarded(root, root / relative)
+        old = path.read_text(encoding='utf-8') if path.exists() else staged.get(path, '{}')
+        data = json.loads(old)
+        if not isinstance(data, dict) or not isinstance(data.get('mcpServers', {}), dict):
+            raise ValueError(f'Expected JSON object with mcpServers object: {path}')
+        servers = data.setdefault('mcpServers', {})
+        if 'context7' in servers:
+            existing = servers['context7']
+            if (not isinstance(existing, dict) or 'command' in existing
+                    or any(existing.get(key) != value for key, value in entry.items())):
+                raise ValueError(f'Conflicting Context7 configuration: {path}')
+            continue
+        servers['context7'] = entry
+        plans.append((path, json.dumps(data, indent=2) + '\n'))
+    return plans
+
+
+def probe_context7():
+    """Anonymous MCP protocol probe. Sends no project code, queries, or credentials."""
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'}
+
+    def request(payload):
+        req = urllib.request.Request(CONTEXT7_URL, json.dumps(payload).encode(), headers)
+        with urllib.request.urlopen(req, timeout=15) as response:
+            session = response.headers.get('Mcp-Session-Id')
+            if session:
+                headers['Mcp-Session-Id'] = session
+            if 'id' not in payload:
+                return None
+            if 'text/event-stream' in response.headers.get('Content-Type', ''):
+                for line in response:
+                    if line.startswith(b'data:'):
+                        data = json.loads(line[5:].strip())
+                        if data.get('id') == payload['id']:
+                            break
+                else:
+                    raise ValueError('Missing MCP response')
+            else:
+                data = json.load(response)
+            if data.get('id') != payload['id'] or 'error' in data:
+                raise ValueError('MCP request failed')
+            return data['result']
+    try:
+        init = request({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {
+            'protocolVersion': '2025-03-26', 'capabilities': {},
+            'clientInfo': {'name': 'portable-agent-kit-check', 'version': '1.3.1'}}})
+        headers['MCP-Protocol-Version'] = init['protocolVersion']
+        request({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+        result = request({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list', 'params': {}})
+        names = {tool['name'] for tool in result['tools']}
+        if not {'resolve-library-id', 'query-docs'} <= names:
+            raise ValueError('Expected documentation tools unavailable')
+        return {'status': 'reachable', 'scope': 'anonymous initialize/tools-list; host loading and doc queries untested'}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {'status': 'failed', 'reason': type(exc).__name__,
+                'hint': 'Check network, authentication/rate limits, and host MCP status; no secrets logged.'}
+
+
+def checkout(root, name):
+    url, revision = PINS[name]
+    dest = guarded(root, root / '.agent-kit/tools/vendor' / name)
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        run(['git', 'clone', '--no-checkout', url, dest])
+        run(['git', '-C', dest, 'checkout', '--detach', revision])
+    actual = run(['git', '-C', dest, 'rev-parse', 'HEAD'], capture=True)
+    dirty = run(['git', '-C', dest, 'status', '--porcelain'], capture=True)
+    origin = run(['git', '-C', dest, 'remote', 'get-url', 'origin'], capture=True)
+    if actual != revision or dirty or origin != url:
+        raise ValueError(f'Unexpected or modified vendor checkout: {dest}; inspect manually.')
+    return dest
+
+
+def graphify_bundle(vendor, scope):
+    """Assemble the Graphify skill as upstream's graphify/install.py does for this scope."""
+    # .claude gets the Claude variant; shared .agents gets the generic Agent Skills variant.
+    skill_file, host = ('skill.md', 'claude') if scope == '.claude' else ('skill-agents.md', 'agents')
+    package = vendor / 'graphify'
+    references = package / 'skills' / host / 'references'
+    if not (package / skill_file).is_file() or not references.is_dir():
+        raise ValueError(f'Missing upstream Graphify skill files for {scope}: {package}')
+    return [(package / skill_file, Path('SKILL.md'))] + [
+        (p, Path('references') / p.relative_to(references)) for p in references.rglob('*') if p.is_file()]
+
+
+def copy_skills(root, vendor, component, agents=AGENTS, only=None):
+    """Copy skills for the selected agents; only limits Superpowers to the named skills."""
+    bundles = []  # (scope, skill name, [(source file, path inside the skill)])
+    if component == 'graphify':
+        names = ['graphify']
+        bundles = [(scope, 'graphify', graphify_bundle(vendor, scope)) for scope in skill_scopes(agents)]
+    else:
+        if component == 'superpowers':
+            sources = sorted(p for p in (vendor / 'skills').iterdir() if p.is_dir())
+            if only is not None:
+                missing = set(only) - {p.name for p in sources}
+                if missing:
+                    raise ValueError(f'Unknown Superpowers skills at the pinned revision: '
+                                     f'{", ".join(sorted(missing))}')
+                sources = [p for p in sources if p.name in only]
+        else:
+            candidates = [vendor / 'skills/trail-code', vendor / '.claude/skills/trail-code']
+            sources = [p for p in candidates if p.is_dir()]
+            if not sources:
+                return []
+        for source in sources:
+            if not any(p.name.lower() == 'skill.md' for p in source.iterdir()):
+                raise ValueError(f'Missing SKILL.md: {source}')
+            files = [(p, p.relative_to(source)) for p in source.rglob('*') if p.is_file()]
+            bundles += [(scope, source.name, files) for scope in skill_scopes(agents)]
+        names = [p.name for p in sources]
+    licenses = [(p, Path(p.name)) for p in vendor.iterdir()
+                if p.is_file() and p.name.upper().startswith(('LICENSE', 'NOTICE'))]
+    writes = []
+    for scope, name, assets in bundles:
+        dest = root / scope / 'skills' / name
+        for src, relative in assets + licenses:
+            if src.is_symlink():
+                raise ValueError(f'Review upstream symlink before copying: {src}')
+            if relative.name.lower() == 'skill.md':
+                relative = relative.with_name('SKILL.md')
+            target = guarded(root, dest / relative)
+            if target.exists() and target.read_bytes() != src.read_bytes():
+                raise ValueError(f'Existing skill differs: {target}; no skill overwrite performed.')
+            if not target.exists():
+                writes.append((src, target))
+    for src, target in writes:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+    return names
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--project', required=True, type=Path)
+    parser.add_argument('--components', default='core',
+                        help='Comma-separated subset: core,superpowers,trail-code,graphify,context7 '
+                             '(default: core only)')
+    parser.add_argument('--superpowers-skills', default=','.join(SUPERPOWERS_DEFAULT),
+                        help='Comma-separated Superpowers skills to copy, or all (default: the '
+                             'recommended set in .agent-kit/SKILLS.md)')
+    parser.add_argument('--context7-mode', choices=('mcp', 'cli'), default='mcp',
+                        help='Hosted MCP configuration (default) or local pinned ctx7 CLI')
+    parser.add_argument('--check-context7', action='store_true',
+                        help='With --apply, probe anonymous hosted MCP connectivity')
+    parser.add_argument('--agents', help='codex,claude,gemini,antigravity; all; or auto (suggest only). '
+                        'Omit to reuse saved selection or detect on first run.')
+    parser.add_argument('--apply', action='store_true', help='Authorize planned writes/downloads/installs')
+    parser.add_argument('--keep-existing', action='store_true',
+                        help='Preserve differing template files; requires manual policy/settings merge')
+    args = parser.parse_args(argv)
+    components = list(dict.fromkeys(args.components.split(',')))
+    if not components or set(components) - {'core', 'context7', *PINS}:
+        parser.error('Invalid component selection')
+    if args.check_context7 and 'context7' not in components:
+        parser.error('--check-context7 requires the context7 component')
+    only = (None if args.superpowers_skills.strip() == 'all'
+            else [name.strip() for name in args.superpowers_skills.split(',') if name.strip()])
+    if only == []:
+        parser.error('--superpowers-skills needs skill names or all')
+    # abspath normalizes `..`, so only a real link makes resolve() differ below.
+    root = Path(os.path.abspath(args.project.expanduser()))
+    if root.is_symlink() or root.resolve() != root:
+        raise ValueError('Use the real project path, not a symlink/junction path')
+    if root == KIT or KIT.is_relative_to(root) or root.is_relative_to(KIT):
+        raise ValueError('Choose a project outside the kit directory')
+    if root.exists() and not root.is_dir():
+        raise ValueError('Project must be a directory')
+    for path in ('.agent-kit/tools', '.agent-kit/install-state.json',
+                 '.agent-kit/INSTALLED.md', '.agent-kit/agents.json', '.gitignore'):
+        guarded(root, root / path)
+    agents = select_agents(root, args.agents)
+    if agents is None:
+        if args.apply:
+            raise ValueError('Auto detection requires explicit --agents before applying; no changes made.')
+        print('PREVIEW: detection only; rerun with explicit --agents for a full installation plan.')
+        return 0
+    state_path = guarded(root, root / '.agent-kit/install-state.json')
+    state = json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
+    if not isinstance(state, dict):
+        raise ValueError(f'Invalid installer state: {state_path}')
+    core_state = state.get('core')
+    recorded = core_state.get('templates') if isinstance(core_state, dict) else None
+    recorded = recorded if isinstance(recorded, dict) else {}
+    writes = core_plan(root, args.keep_existing, agents, recorded) if 'core' in components else []
+    mcp_writes = (context7_plan(root, agents, writes)
+                  if 'context7' in components and args.context7_mode == 'mcp' else [])
+    print('APPLY' if args.apply else 'PREVIEW', root)
+    print('Agents:', ', '.join(agents))
+    print('Skill destinations:', ', '.join(scope + '/skills' for scope in skill_scopes(agents)))
+    print('Existing adapters/skills for deselected agents are preserved; selection does not disable them.')
+    print('Components:', ', '.join(components))
+    for src, dest in writes:
+        print('MERGE AGENTS.md wiring:' if isinstance(src, str)
+              else 'UPDATE (unedited kit file):' if dest.exists() else 'CREATE:', dest)
+    if 'superpowers' in components:
+        print('Superpowers skills:', 'all' if only is None else ', '.join(only))
+    for dest, _ in mcp_writes:
+        print('MERGE Context7:', dest)
+    if 'context7' in components:
+        print('Context7 mode:', args.context7_mode, '(no credentials stored)')
+        if args.context7_mode == 'cli':
+            print('Local ctx7 version:', VERSIONS['context7'])
+        print('Connectivity check:', 'requested on apply' if args.check_context7 else 'not requested')
+    for name in components:
+        if name in PINS:
+            print(f'{name}: {PINS[name][0]} @ {PINS[name][1]}')
+            if name in VERSIONS:
+                print(f'  CLI version {VERSIONS[name]}, installed under .agent-kit/tools/')
+    print('No global installation, graph build, model API calls, commits, or deployments.')
+    print('Package managers may execute upstream installation scripts when --apply is used.')
+
+    # Validate every installer-controlled tool destination before any project mutation.
+    # This complements the per-write guarded() checks and prevents a pre-existing
+    # linked package/venv prefix from being reached after core files are written.
+    if 'trail-code' in components:
+        guarded(root, root / '.agent-kit/tools/trail-code')
+    if 'graphify' in components:
+        guarded(root, root / '.agent-kit/tools/graphify')
+    if 'context7' in components and args.context7_mode == 'cli':
+        guarded(root, root / '.agent-kit/tools/context7')
+    if set(components) & set(PINS):
+        guarded(root, root / '.agent-kit/tools/vendor')
+    if not args.apply:
+        print('Preview only: no writes, downloads, or subprocess commands. Add --apply to execute.')
+        return 0
+    if sys.version_info < (3, 10):
+        raise ValueError('Python 3.10+ required')
+    if set(components) & set(PINS) and not shutil.which('git'):
+        raise ValueError('Install Git first, then rerun.')
+    npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
+    if 'trail-code' in components or ('context7' in components and args.context7_mode == 'cli'):
+        if not npm or not shutil.which('node'):
+            raise ValueError('Local Node tools require Node.js 20+ and npm; install these first.')
+        major = int(run(['node', '--version'], capture=True).lstrip('v').split('.')[0])
+        if major < 20:
+            raise ValueError('Local Node tools require Node.js 20+')
+        if major % 2:
+            print(f'WARNING: Node.js {major} is not an LTS release; npm may refuse it. '
+                  'Prefer an even-numbered LTS release.', file=sys.stderr)
+    state.setdefault('_schema_version', 2)
+    for src, dest in writes:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(src, str):
+            dest.write_text(src, encoding='utf-8')
+        else:
+            shutil.copy2(src, dest)
+    for dest, content in mcp_writes:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding='utf-8')
+    if 'core' in components:
+        # Record kit files that match the template so a later kit version can upgrade them.
+        templates = KIT / 'template'
+        for source in templates.rglob('*'):
+            target = root / source.relative_to(templates)
+            if source.is_file() and target.is_file() and target.read_bytes() == source.read_bytes():
+                recorded[source.relative_to(templates).as_posix()] = digest(source)
+        state['core'] = {'templates': recorded}
+        write_state(state_path, state)
+    tools_dir = guarded(root, root / '.agent-kit/tools')
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    ignore = root / '.gitignore'
+    old_ignore = ignore.read_text(encoding='utf-8') if ignore.exists() else ''
+    if '/.agent-kit/tools/' not in old_ignore.splitlines():
+        ignore.write_text(old_ignore + ('\n' if old_ignore and not old_ignore.endswith('\n') else '')
+                          + '/.agent-kit/tools/\n', encoding='utf-8')
+    for component in components:
+        if component == 'core':
+            continue
+        attempt_id = begin_component_attempt(state, component)
+        try:
+            # Persist the in-progress marker before invoking any external installer.
+            write_state(state_path, state)
+            if component == 'context7':
+                if args.context7_mode == 'cli':
+                    prefix = guarded(root, tools_dir / 'context7')
+                    run([npm, 'install', '--prefix', prefix, '--no-audit', '--no-fund',
+                         f'ctx7@{VERSIONS["context7"]}'])
+                    run(['node', prefix / 'node_modules/ctx7/dist/index.js', '--help'])
+                verification = probe_context7() if args.check_context7 else {'status': 'not_checked'}
+                record = state.setdefault('context7', {})
+                record.update({'mode': args.context7_mode, 'agents': agents,
+                               'endpoint': CONTEXT7_URL, 'verification': verification,
+                               'cli_version': VERSIONS['context7'] if args.context7_mode == 'cli' else None,
+                               'host_discovery': 'not_checked'})
+                finish_component_attempt(state, component, attempt_id, 'success',
+                                         verification_status=verification['status'])
+                record_component_success(state, component, attempt_id,
+                                         verification_status=verification['status'],
+                                         mode=args.context7_mode)
+                try:
+                    write_state(state_path, state)
+                except Exception as state_exc:
+                    finish_component_attempt(state, component, attempt_id, 'state_persistence_failed',
+                                             error_type=type(state_exc).__name__,
+                                             error=str(state_exc), persistence_failure=True)
+                    try:
+                        write_state(state_path, state)
+                    except Exception as retry_exc:
+                        print('WARNING: installation state could not be updated after successful Context7 installation: '
+                              f'{retry_exc}. The component may be installed, but durable state is incomplete.',
+                              file=sys.stderr)
+                    raise
+                print('Context7 verification:', verification['status'])
+                continue
+
+            vendor = checkout(root, component)
+            if component == 'trail-code':
+                prefix = guarded(root, tools_dir / 'trail-code')
+                package = prefix / 'node_modules/@trailhq/trail-code/package.json'
+                installed = json.loads(package.read_text())['version'] if package.exists() else None
+                if installed != VERSIONS['trail-code']:
+                    run([npm, 'install', '--prefix', prefix, '--no-audit', '--no-fund',
+                         f'@trailhq/trail-code@{VERSIONS["trail-code"]}'])
+                run(['node', prefix / 'node_modules/@trailhq/trail-code/dist/bin/trail.js', '--help'])
+            elif component == 'graphify':
+                env = guarded(root, tools_dir / 'graphify')
+                python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+                cli = env / ('Scripts/graphify.exe' if os.name == 'nt' else 'bin/graphify')
+                if not python.exists():
+                    run([sys.executable, '-m', 'venv', env])
+                run([python, '-m', 'pip', 'install', f'graphifyy=={VERSIONS["graphify"]}'])
+                run([cli, '--help'])
+            skills = copy_skills(root, vendor, component, agents, only)
+            previous = state.get(component, {})
+            previous_agents = previous.get('agents', []) if isinstance(previous, dict) else []
+            last_attempt = previous.get('last_attempt', {}) if isinstance(previous, dict) else {}
+            state[component] = {'source': PINS[component][0], 'revision': PINS[component][1],
+                                'cli_version': VERSIONS.get(component), 'skills': skills,
+                                'agents': list(dict.fromkeys([*previous_agents, *agents])),
+                                'last_attempt': last_attempt,
+                                'last_success': previous.get('last_success') if isinstance(previous, dict) else None}
+            finish_component_attempt(state, component, attempt_id, 'success')
+            record_component_success(state, component, attempt_id,
+                                     source=PINS[component][0], revision=PINS[component][1],
+                                     cli_version=VERSIONS.get(component))
+            try:
+                write_state(state_path, state)
+            except Exception as state_exc:
+                finish_component_attempt(state, component, attempt_id, 'state_persistence_failed',
+                                         error_type=type(state_exc).__name__,
+                                         error=str(state_exc), persistence_failure=True)
+                try:
+                    write_state(state_path, state)
+                except Exception as retry_exc:
+                    print('WARNING: installation state could not be updated after successful component installation: '
+                          f'{retry_exc}. The component may be installed, but durable state is incomplete.',
+                          file=sys.stderr)
+                raise
+        except Exception as exc:
+            # Preserve the last successful record while explicitly recording a failed component operation.
+            if state.get(component, {}).get('last_attempt', {}).get('status') == 'in_progress':
+                finish_component_attempt(state, component, attempt_id, 'failed',
+                                         error_type=type(exc).__name__, error=str(exc))
+            try:
+                write_state(state_path, state)
+            except Exception as state_exc:
+                print('WARNING: installation state could not be updated after failure: '
+                      f'{state_exc}. Previous state, if any, may only describe an earlier success.',
+                      file=sys.stderr)
+            raise
+    report = guarded(root, root / '.agent-kit/INSTALLED.md')
+    report.write_text('# Installer record\n\nSee install-state.json for successful components.\n\n'
+                     f'Selected agents: {", ".join(agents)}. Skill destinations: '
+                     f'{", ".join(scope + "/skills" for scope in skill_scopes(agents))}. Full upstream sources '
+                     'and supporting assets remain in .agent-kit/tools/vendor. Resolve any missing '
+                     'upstream cross-skill references there. CLI tools are local, not on PATH.\n\n'
+                     'Review duplicate global/plugin skills, populate PROJECT.md and SKILLS.md, '
+                     'and verify discovery in each agent. Existing preserved policies/settings need '
+                     'manual merging. Installation does not certify policy adoption.\n', encoding='utf-8')
+    checks = '\n'.join(f'- {agent}: {DISCOVERY_CHECKS[agent]}' for agent in agents)
+    with report.open('a', encoding='utf-8') as stream:
+        stream.write('\n## Discovery checks (not yet performed)\n\n' + checks + '\n')
+        installed = {name: state[name]['skills'] for name in PINS
+                     if isinstance(state.get(name), dict) and state[name].get('skills')}
+        if installed:
+            stream.write('\n## Installed skills (not approved until recorded in SKILLS.md)\n\n'
+                         + ''.join(f'- {name}: {", ".join(skills)}\n' for name, skills in installed.items()))
+        if 'context7' in components:
+            stream.write('\nContext7: ' + args.context7_mode + '; endpoint check: '
+                         + state['context7']['verification']['status']
+                         + '. Restart selected agents and inspect their MCP tools. In CLI mode use '
+                         '`node .agent-kit/tools/context7/node_modules/ctx7/dist/index.js --help`. '
+                         'Host loading and documentation queries remain untested. No credentials stored.\n')
+    if ('context7' in components and state['context7']['verification']['status'] == 'failed'):
+        print('Configuration saved, but Context7 connectivity check failed. See install-state.json.')
+        return 1
+    agents_state = guarded(root, root / '.agent-kit/agents.json')
+    agents_state.write_text(json.dumps({'agents': agents}, indent=2) + '\n', encoding='utf-8')
+    print(checks)
+    print('Installation finished. Complete the project profile, inventory, and agent discovery checks.')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print(f'ERROR: {exc}\nStopped. Earlier successful steps may remain; inspect before rerunning.',
+              file=sys.stderr)
+        sys.exit(1)

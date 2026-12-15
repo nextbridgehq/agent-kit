@@ -1,0 +1,151 @@
+# Installer
+
+`install.py` runs on Windows, macOS, and Linux with Python 3.10+. It previews by default. The script itself uses only Python's standard library.
+
+## Prerequisites
+
+- Python 3.10+ with `venv` and pip support (some Linux distributions package venv separately).
+- Git for any selected third-party skill/tool.
+- Node.js 20+ and npm for Trail-Code (or Context7 CLI mode).
+- Network access to GitHub, npm, and PyPI for third-party installation.
+
+Install missing system runtimes with your normal OS package manager or official installer. This script reports missing prerequisites; it does not elevate privileges, install OS runtimes, or install coding-agent applications. Agent sign-in remains manual.
+
+## Windows
+
+```powershell
+# Preview the policy-only installation, with no network commands or filesystem changes.
+python D:/Projects/portable-agent-kit/install.py --project D:/Projects/my-project --agents all
+
+# Install the policy only (the default component set).
+python D:/Projects/portable-agent-kit/install.py --project D:/Projects/my-project --agents all --apply
+
+# Add the recommended Superpowers skills, Trail-Code, and Graphify.
+python D:/Projects/portable-agent-kit/install.py --project D:/Projects/my-project --agents all --components core,superpowers,trail-code,graphify --apply
+```
+
+## macOS / Linux
+
+```bash
+python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agents all
+python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agents all --apply
+python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agents all --components core,superpowers,trail-code,graphify --apply
+```
+
+Quote paths containing spaces. Component choices are `core,superpowers,trail-code,graphify,context7`; select any comma-separated subset. The default is `core` only; every third-party component is opt-in.
+
+Superpowers copies only the recommended set from `.agent-kit/SKILLS.md` by default: systematic-debugging, verification-before-completion, brainstorming, writing-plans, executing-plans, test-driven-development and requesting-code-review. It leaves out `using-superpowers`, which requires a skill check before every reply and conflicts with the Lean route. Choose others with `--superpowers-skills name,name`, or `--superpowers-skills all` for the whole catalog. Unknown names stop before any skill is copied. Installed skills are listed in `.agent-kit/INSTALLED.md`; they are not approved until recorded in SKILLS.md.
+
+Node.js must be 20+. An odd-numbered (non-LTS) major version prints a warning, because npm may refuse it. See [Context7 setup](CONTEXT7.md) for MCP/CLI modes and verification. `--apply` authorizes the displayed local changes, downloads, and selected installations. npm/pip installation may execute upstream build/install code.
+
+## Agent selection
+
+```powershell
+# One agent or several agents; installs only their adapters and skill copies.
+python install.py --project D:/Projects/my-project --agents codex --apply
+python install.py --project D:/Projects/my-project --agents claude,gemini --apply
+
+# Evidence-based suggestions only. Never writes or installs, even with --apply.
+python install.py --project D:/Projects/my-project --agents auto
+
+# After a successful installation, omission reuses the saved selection.
+python install.py --project D:/Projects/my-project --apply
+```
+
+| Agent | Core adapter | Skill destination |
+|---|---|---|
+| Codex | Shared AGENTS.md | .agents/skills |
+| Claude | Shared AGENTS.md + CLAUDE.md import | .claude/skills |
+| Gemini CLI | Shared AGENTS.md + .gemini/settings.json | .agents/skills |
+| Antigravity | Shared AGENTS.md | .agents/skills |
+
+Every core install also includes the project profile and workflow documents. Multiple agents sharing `.agents/skills` receive one shared copy. Trail-Code/Graphify CLI installations are shared independently of the number of agents.
+
+Selection is saved in `.agent-kit/agents.json` after successful completion. On first run without `--agents`, the script runs detection only. `auto` checks PATH executables and project-specific markers, prints evidence and a suggested list, then requires you to rerun with an explicit choice. `auto --apply` exits unsuccessfully without making changes. Detection never proves which agent is active, and desktop apps without CLIs may be missed. Shared AGENTS.md/.agents paths are not evidence for a particular agent.
+
+Explicit selection overrides the saved choice for that run and is saved on success. Failed runs leave the previous selection intact. Changing selection adds the requested adapters but never deletes or disables old files. For existing v1.1 installations, select agents explicitly on the first v1.2 run. Review/remove obsolete adapters manually if desired.
+
+INSTALLED.md lists discovery checks for the selected agents. These are manual checks, not a claim that the agent is running or has loaded the skills. Agent selection controls destinations; it does not rewrite upstream skill procedures or configure host permissions.
+
+## Existing projects
+
+The installer stops before writing template files if an existing policy/configuration differs. Merge it manually first, or use `--keep-existing` to preserve differing files and install only missing ones. That flag does NOT merge rules. Review retained AGENTS.md and workflow files afterward. PROJECT.md and SKILLS.md are always preserved after first creation.
+
+Existing agent adapters are wired, not replaced, with or without `--keep-existing`. The preview shows each one as `MERGE AGENTS.md wiring`:
+
+- An existing `CLAUDE.md` without an `@AGENTS.md` line gets that line appended. Claude Code reads only CLAUDE.md when both files exist, so without the import the policy would not load.
+- An existing `.gemini/settings.json` gets `AGENTS.md` added to `context.fileName`; other settings and file names are kept. If `fileName` was unset, Gemini's default `GEMINI.md` is kept alongside it. Malformed JSON or a non-string `fileName` stops before any write.
+
+Skill-name collisions also stop instead of overwriting. Inspect and resolve the specific conflicting directory, including global/plugin duplicates, before retrying. Do not use force deletion as a default remedy.
+
+## Installed layout
+
+```text
+.agents/skills/                  Shared copies when Codex/Gemini/Antigravity selected
+.claude/skills/                  Copies when Claude selected
+.agent-kit/tools/vendor/         Exact upstream source checkouts and support assets
+.agent-kit/tools/trail-code/     Local npm installation
+.agent-kit/tools/graphify/       Dedicated Python virtual environment
+.agent-kit/install-state.json   Installation history and current component attempt/success state
+.agent-kit/agents.json          Saved explicit agent selection
+.agent-kit/INSTALLED.md          Follow-up instructions
+```
+
+The script adds `/.agent-kit/tools/` to `.gitignore`. Skill snapshots and vendor license/notice files are copied; full upstream assets stay in the vendor checkout. Third-party source and CLI release pins are listed in install.py. Source skill revisions and published CLI versions are pinned separately. Transitive dependencies are resolved by npm/pip; this is not a fully hash-locked supply-chain bundle.
+
+No global PATH, user settings, hooks, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
+
+## Use local tools
+
+From the target project on Windows:
+
+```powershell
+node .agent-kit/tools/trail-code/node_modules/@trailhq/trail-code/dist/bin/trail.js --help
+& ./.agent-kit/tools/graphify/Scripts/graphify.exe --help
+
+# Optional: expose the local tools in this terminal only.
+$env:PATH = "$PWD/.agent-kit/tools/trail-code/node_modules/.bin;$PWD/.agent-kit/tools/graphify/Scripts;$env:PATH"
+```
+
+On macOS/Linux:
+
+```bash
+node .agent-kit/tools/trail-code/node_modules/@trailhq/trail-code/dist/bin/trail.js --help
+./.agent-kit/tools/graphify/bin/graphify --help
+export PATH="$PWD/.agent-kit/tools/trail-code/node_modules/.bin:$PWD/.agent-kit/tools/graphify/bin:$PATH"
+```
+
+An already-running desktop agent does not inherit a terminal's changed PATH. Record absolute local tool paths in PROJECT.md, or launch your CLI agent from that terminal. Do not assume a skill mentioning `trail` or `graft` can locate it without this step.
+
+## After installation
+
+Fill PROJECT.md, update the approved inventory from install-state.json, review global duplicate skills, restart agents, and run the discovery/acceptance checks. Existing skill installations are not removed or disabled. Permissions, CI, and branch protections remain manual project-specific setup.
+
+## Failure and recovery
+
+Commands stop on failure. Earlier successful components and partial downloads may remain; there is no automatic rollback. State records a component's latest attempt separately from its last successful installation. A failed rerun therefore does not erase historical success, and historical success must not be interpreted as current health. If state persistence itself fails after a component installs, the installer reports that durable state is incomplete. Inspect the installation before rerunning. Reuse matching checkouts; modified or wrong-revision checkouts are refused.
+
+The Graphify pin has moved from the unofficial `vchain/graphifyy` fork to the official `Graphify-Labs/graphify` repository. An existing `.agent-kit/tools/vendor/graphify` checkout from the fork is refused as unexpected; review and remove that folder, then rerun.
+
+Core installs record a SHA-256 hash of each kit file that matches the template in `install-state.json` (`core.templates`). On a later run with a newer kit, a file whose content still matches its recorded hash was never edited, so it is updated and shown as `UPDATE (unedited kit file)`. A file you edited still stops for a manual merge, or is kept with `--keep-existing`. PROJECT.md and SKILLS.md are never updated. Projects installed before hashes were recorded need one manual merge; later upgrades are automatic for unedited files.
+
+Core reruns preserve project profiles. CLI installs reuse their local directories. Changed skill content is treated as a conflict, not an invitation to upgrade. Updates require reviewing new pins and revisions deliberately.
+
+## Validation performed
+
+`.github/workflows/tests.yml` runs the offline tests on Windows, macOS and Linux with Python 3.10–3.13 once the kit is pushed to GitHub. Two tests that merge an existing Codex TOML file are skipped on 3.10, which lacks `tomllib`. Offline tests cover preview, core installation with spaces in paths, reruns, preservation/conflict behavior, invalid selections, agent-specific adapters and skill destinations, saved selection, conservative detection, skill-copy conflicts, and package-command failures. Real third-party package installation and live operation on macOS/Linux were not executed while generating this installer.
+
+```text
+python -m unittest discover -s tests -v
+```
+
+### State semantics
+
+`install-state.json` is backward-compatible with the existing per-component records and now adds:
+
+- `last_attempt`: the latest attempt id, timestamps, outcome, and error/persistence details when applicable.
+- `last_success`: the latest successfully completed component installation record.
+
+`last_success` is historical evidence of a successful installation; it is not a current-health signal. A verification failure may leave installation success recorded while `last_attempt.verification_status` reports the failed verification. A state-persistence failure is reported separately so an installed component is not mislabeled as an ordinary installation failure.
+
+Before mutation, the installer validates package/virtual-environment prefixes such as `.agent-kit/tools/context7`, `.agent-kit/tools/trail-code`, `.agent-kit/tools/graphify`, and the vendor root with the same linked-destination checks used for other controlled paths. These checks do not sandbox npm/pip or other upstream installation scripts, which execute with the user's normal permissions.
