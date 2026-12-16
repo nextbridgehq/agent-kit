@@ -32,7 +32,7 @@ python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agen
 python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agents all --components core,superpowers,trail-code,graphify --apply
 ```
 
-Quote paths containing spaces. Component choices are `core,superpowers,trail-code,graphify,context7,hooks`; select any comma-separated subset. The default is `core` only; every third-party component is opt-in.
+Quote paths containing spaces. Component choices are `core,superpowers,trail-code,graphify,context7,hooks,attribution`; select any comma-separated subset. The default is `core` only; every third-party component is opt-in.
 
 Superpowers copies only the recommended set from `.agent-kit/SKILLS.md` by default: systematic-debugging, verification-before-completion, brainstorming, writing-plans, executing-plans, test-driven-development and requesting-code-review. It leaves out `using-superpowers`, which requires a skill check before every reply and conflicts with the Lean route. Choose others with `--superpowers-skills name,name`, or `--superpowers-skills all` for the whole catalog. Unknown names stop before any skill is copied. Installed skills are listed in `.agent-kit/INSTALLED.md`; they are not approved until recorded in SKILLS.md.
 
@@ -80,6 +80,17 @@ Existing agent adapters are wired, not replaced, with or without `--keep-existin
 - An existing `.gemini/settings.json` gets `AGENTS.md` added to `context.fileName`; other settings and file names are kept. If `fileName` was unset, Gemini's default `GEMINI.md` is kept alongside it. Malformed JSON or a non-string `fileName` stops before any write.
 
 Skill-name collisions also stop instead of overwriting. Inspect and resolve the specific conflicting directory, including global/plugin duplicates, before retrying. Do not use force deletion as a default remedy.
+
+## Commit attribution
+
+`attribution` is opt-in and needs a git repository at the project root:
+
+```powershell
+python install.py --project D:/Projects/my-project --components core,attribution          # preview
+python install.py --project D:/Projects/my-project --components core,attribution --apply
+```
+
+It copies `.agent-kit/githooks/commit-msg` and sets `core.hooksPath` to `.agent-kit/githooks`. The hook removes `Co-Authored-By:` lines (any case) from each commit message and keeps every other line. If `core.hooksPath` already names another directory (for example husky), the run stops before writing anything; move the logic there by hand. A rerun changes nothing. Git's `--no-verify` skips the hook, so a team that needs a hard guarantee should also check pull requests in CI. The hook does not touch pull request text; `AGENTS.md` (policy 1.2.1) tells agents not to add these lines there either. Each clone must run the component once, because `core.hooksPath` is local git configuration.
 
 ## Approval hooks
 

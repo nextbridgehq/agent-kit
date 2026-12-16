@@ -33,6 +33,9 @@ SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion',
 CONTEXT7_URL = 'https://mcp.context7.com/mcp'
 AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode', 'grok', 'kiro')
 HOOK_SCRIPT = Path('.agent-kit/hooks/guard.py')
+# attribution component: a git commit-msg hook that drops AI co-author trailers at commit time.
+GIT_HOOK = Path('.agent-kit/githooks/commit-msg')
+HOOKS_PATH = '.agent-kit/githooks'
 DISCOVERY_CHECKS = {
     'codex': 'Restart at the project root; ask for the policy version, profile, and available skills.',
     'claude': 'Restart; inspect /context and the skill menu for the selected project skills.',
@@ -244,8 +247,9 @@ def core_plan(root, keep, agents, recorded=None):
         if not source.is_file():
             continue
         relative = source.relative_to(KIT / 'template')
-        # Hooks are opt-in (hooks component); bytecode caches are never kit files.
-        if relative.parts[:2] == HOOK_SCRIPT.parent.parts or '__pycache__' in relative.parts:
+        # Hooks are opt-in (hooks and attribution components); bytecode caches are never kit files.
+        if (relative.parts[:2] in (HOOK_SCRIPT.parent.parts, GIT_HOOK.parent.parts)
+                or '__pycache__' in relative.parts):
             continue
         if relative == Path('CLAUDE.md') and 'claude' not in agents:
             continue
@@ -459,6 +463,35 @@ def hooks_plan(root, agents, staged, recorded, keep):
     return writes
 
 
+def git_hooks_path(root):
+    """Return core.hooksPath of the repository whose top level is root, or None when unset."""
+    top = subprocess.run(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
+                         capture_output=True, text=True)
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root:
+        raise ValueError(f'The attribution component needs a git repository at the project root: {root}')
+    current = subprocess.run(['git', '-C', str(root), 'config', '--get', 'core.hooksPath'],
+                             capture_output=True, text=True)
+    return current.stdout.strip() if current.returncode == 0 else None
+
+
+def attribution_plan(root, recorded, keep):
+    """Plan the commit-msg hook copy; core.hooksPath is set on apply after the preflight check."""
+    source, target = KIT / 'template' / GIT_HOOK, guarded(root, root / GIT_HOOK)
+    if not target.exists():
+        return [(target, source)]
+    if not target.is_file():
+        raise ValueError(f'Expected a file: {target}')
+    if target.read_bytes() == source.read_bytes():
+        return []
+    if recorded.get(GIT_HOOK.as_posix()) == digest(target):
+        return [(target, source)]
+    if keep:
+        print(f'KEEP: {target} (edited commit hook; review against the kit version)')
+        return []
+    raise ValueError(f'Existing file differs: {target}. Merge manually or use '
+                     '--keep-existing to preserve it; no files were written.')
+
+
 def probe_context7():
     """Anonymous MCP protocol probe. Sends no project code, queries, or credentials."""
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'}
@@ -579,7 +612,7 @@ def main(argv=None):
     parser.add_argument('--project', required=True, type=Path)
     parser.add_argument('--components', default='core',
                         help='Comma-separated subset: core,superpowers,trail-code,graphify,context7,'
-                             'hooks (default: core only)')
+                             'hooks,attribution (default: core only)')
     parser.add_argument('--superpowers-skills', default=','.join(SUPERPOWERS_DEFAULT),
                         help='Comma-separated Superpowers skills to copy, or all (default: the '
                              'recommended set in .agent-kit/SKILLS.md)')
@@ -594,7 +627,7 @@ def main(argv=None):
                         help='Preserve differing template files; requires manual policy/settings merge')
     args = parser.parse_args(argv)
     components = list(dict.fromkeys(part.strip() for part in args.components.split(',') if part.strip()))
-    if not components or set(components) - {'core', 'context7', 'hooks', *PINS}:
+    if not components or set(components) - {'core', 'context7', 'hooks', 'attribution', *PINS}:
         parser.error('Invalid component selection')
     if args.check_context7 and 'context7' not in components:
         parser.error('--check-context7 requires the context7 component')
@@ -634,6 +667,8 @@ def main(argv=None):
     staged.update(dict(mcp_writes))
     hook_writes = (hooks_plan(root, agents, staged, recorded, args.keep_existing)
                    if 'hooks' in components else [])
+    attribution_writes = (attribution_plan(root, recorded, args.keep_existing)
+                          if 'attribution' in components else [])
     print('APPLY' if args.apply else 'PREVIEW', root)
     print('Agents:', ', '.join(agents))
     print('Skill destinations:', ', '.join(scope + '/skills' for scope in skill_scopes(agents)))
@@ -649,6 +684,11 @@ def main(argv=None):
     for dest, content in hook_writes:
         print(('UPDATE guard script:' if dest.exists() else 'CREATE guard script:')
               if isinstance(content, Path) else 'MERGE approval hooks:', dest)
+    for dest, _ in attribution_writes:
+        print('UPDATE commit hook:' if dest.exists() else 'CREATE commit hook:', dest)
+    if 'attribution' in components:
+        print(f'Attribution: strips Co-Authored-By trailers at commit time; sets core.hooksPath to '
+              f'{HOOKS_PATH} (current value checked on apply; a different value stops the run).')
     if 'hooks' in components:
         if set(agents) & (set(hook_configs()) | {'kiro'}):
             print('Approval hooks: ask before installs, commits, pushes, deploys '
@@ -687,8 +727,15 @@ def main(argv=None):
         return 0
     if sys.version_info < (3, 10):
         raise ValueError('Python 3.10+ required')
-    if set(components) & set(PINS) and not shutil.which('git'):
+    if (set(components) & set(PINS) or 'attribution' in components) and not shutil.which('git'):
         raise ValueError('Install Git first, then rerun.')
+    if 'attribution' in components:
+        # Preflight: refuse before any write when another hooks directory is already configured.
+        current_hooks = git_hooks_path(root)
+        if current_hooks not in (None, HOOKS_PATH):
+            raise ValueError(f'core.hooksPath is already {current_hooks!r}; the attribution component '
+                             'will not replace it. Move the commit-msg logic there by hand. '
+                             'No files were written.')
     npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
     if 'trail-code' in components or ('context7' in components and args.context7_mode == 'cli'):
         if not npm or not shutil.which('node'):
@@ -712,6 +759,14 @@ def main(argv=None):
             shutil.copy2(content, dest)
         else:
             dest.write_text(content, encoding='utf-8')
+    for dest, source in attribution_writes:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+        if os.name != 'nt':
+            os.chmod(dest, 0o755)  # git runs hooks only when executable
+    if 'attribution' in components:
+        run(['git', '-C', root, 'config', 'core.hooksPath', HOOKS_PATH])
+        state['attribution'] = {'hooks_path': HOOKS_PATH, 'script': GIT_HOOK.as_posix()}
     if 'hooks' in components:
         previous = state.get('hooks', {}).get('agents', []) if isinstance(state.get('hooks'), dict) else []
         hosted = [a for a in agents if a in hook_configs() or a in ('opencode', 'kiro')]
@@ -720,7 +775,7 @@ def main(argv=None):
             if set(record['agents']) & (set(hook_configs()) | {'kiro'}):  # OpenCode alone gets rules, no guard
                 record['script'] = HOOK_SCRIPT.as_posix()
             state['hooks'] = record
-    if {'core', 'hooks'} & set(components):
+    if {'core', 'hooks', 'attribution'} & set(components):
         # Record kit files that match the template so a later kit version can upgrade them.
         templates = KIT / 'template'
         for source in templates.rglob('*'):
@@ -737,7 +792,7 @@ def main(argv=None):
         ignore.write_text(old_ignore + ('\n' if old_ignore and not old_ignore.endswith('\n') else '')
                           + '/.agent-kit/tools/\n', encoding='utf-8')
     for component in components:
-        if component in ('core', 'hooks'):
+        if component in ('core', 'hooks', 'attribution'):
             continue
         attempt_id = begin_component_attempt(state, component)
         try:

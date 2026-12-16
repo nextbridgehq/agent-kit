@@ -1,6 +1,6 @@
 # Project agent policy
 
-Policy: portable-agent-kit 1.2.0
+Policy: portable-agent-kit 1.2.1
 
 ## Authority and startup
 
@@ -14,6 +14,7 @@ This project explicitly adopts the adaptive workflow below over conflicting opti
 
 - Proceed with task-scoped inspection, edits, and safe local verification.
 - Ask before installing, adding, removing, or upgrading dependencies, tools, skills, plugins, or MCP servers. Approval is also required before commits, pushes, deployment, or publication.
+- Do not add `Co-Authored-By` or other AI attribution lines to commit messages or pull request text. The `attribution` component's commit hook removes them when installed, but do not rely on the hook.
 - An explicit user request for a named action is authorization for that action within its stated scope; do not ask again. Authorization does not expand to unrelated actions.
 - Ask before destructive operations, accessing production for tests, running migrations against shared data, or sending messages to others. Use disposable local data for destructive test fixtures.
 - Never expose secrets or bypass host permission controls. Inspect commands before running unfamiliar scripts: a command named `test` may have external effects.

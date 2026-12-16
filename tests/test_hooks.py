@@ -205,5 +205,69 @@ class HooksInstallTests(unittest.TestCase):
             self.assertEqual(script.read_bytes(), GUARD.read_bytes())
 
 
+def shutil_which(name):
+    import shutil
+    return shutil.which(name)
+
+
+class AttributionTests(unittest.TestCase):
+    HOOK = KIT / 'template/.agent-kit/githooks/commit-msg'
+
+    def run_hook(self, message):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'COMMIT_EDITMSG'
+            path.write_text(message, encoding='utf-8')
+            subprocess.run(['sh', self.HOOK.as_posix(), path.as_posix()], check=True)
+            return path.read_text(encoding='utf-8')
+
+    @unittest.skipUnless(shutil_which('sh'), 'needs sh (Git for Windows or POSIX)')
+    def test_hook_strips_co_author_trailers_and_keeps_other_lines(self):
+        message = ('Fix totals\n\nBody line.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n'
+                   'co-authored-by: Someone Else <x@example.com>\nSigned-off-by: Dev <d@example.com>\n')
+        self.assertEqual(self.run_hook(message),
+                         'Fix totals\n\nBody line.\n\nSigned-off-by: Dev <d@example.com>\n')
+
+    def invoke_attribution(self, root, *extra):
+        with patch('sys.stdout', new_callable=io.StringIO):
+            return installer.main(['--project', str(root), '--agents', 'claude',
+                                   '--components', 'attribution', *extra])
+
+    @staticmethod
+    def git(root, *args):
+        return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil_which('git'), 'needs git')
+    def test_component_sets_hooks_path_and_rerun_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.git(root, 'init', '-q')
+            self.assertEqual(self.invoke_attribution(root, '--apply'), 0)
+            self.assertEqual(self.git(root, 'config', '--get', 'core.hooksPath').stdout.strip(),
+                             installer.HOOKS_PATH)
+            self.assertEqual((root / installer.GIT_HOOK).read_bytes(), self.HOOK.read_bytes())
+            before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()
+                      and p.name != 'install-state.json' and '.git' not in p.relative_to(root).parts}
+            self.assertEqual(self.invoke_attribution(root, '--apply'), 0)
+            self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    @unittest.skipUnless(shutil_which('git'), 'needs git')
+    def test_other_hooks_path_stops_before_any_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.git(root, 'init', '-q')
+            self.git(root, 'config', 'core.hooksPath', '.husky')
+            with self.assertRaises(ValueError):
+                self.invoke_attribution(root, '--apply')
+            self.assertFalse((root / installer.GIT_HOOK).exists())
+            self.assertEqual(self.git(root, 'config', '--get', 'core.hooksPath').stdout.strip(), '.husky')
+
+    def test_core_alone_does_not_install_commit_hook(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch('sys.stdout', new_callable=io.StringIO):
+                installer.main(['--project', str(root), '--agents', 'claude', '--components', 'core', '--apply'])
+            self.assertFalse((root / '.agent-kit/githooks').exists())
+
+
 if __name__ == '__main__':
     unittest.main()

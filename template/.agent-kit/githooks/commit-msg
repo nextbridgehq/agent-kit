@@ -1,0 +1,6 @@
+#!/bin/sh
+# agent-kit attribution hook: drop AI co-author trailers from the commit message.
+# Git passes the message file as $1; rewrite it in place, keeping every other line.
+msg="$1"
+tmp="$msg.agent-kit-tmp"
+awk 'tolower($0) !~ /^co-authored-by:/' "$msg" > "$tmp" && mv "$tmp" "$msg"

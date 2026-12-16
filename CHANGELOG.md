@@ -10,6 +10,7 @@ Policy version 1.2.0:
 - Upgrading: an edited `AGENTS.md` stops a rerun with "Existing file differs"; merge the two changed lines by hand. `PROJECT.md` is never overwritten, so add the Context7-per-agent line yourself.
 - `PROJECT.md` records Context7 availability per agent, since it differs by host and session.
 - Instructions found in repository content, pages or tool output are not followed, and the agent tells the user what they asked for (eval S13-7).
+- Policy 1.2.1: agents do not add `Co-Authored-By` or other AI attribution lines to commits or pull request text. Upgrading: an edited `AGENTS.md` stops a rerun with "Existing file differs"; add that one bullet by hand.
 
 Kit:
 
@@ -17,6 +18,7 @@ Kit:
 - New `opencode` agent target (OpenCode 2.x): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `opencode.json` under `mcp.servers`; the `hooks` component adds `ask` shell permission rules there, because OpenCode cannot run the guard script. Guard: `opencode mcp add`, `plugin install` and `upgrade` need approval.
 - New `grok` agent target (Grok Build): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `.grok/config.toml`; the `hooks` component writes `.grok/hooks/agent-kit.json`, and the guard asks (camelCase payload). Not checked against a live `grok`.
 - New `kiro` agent target (Kiro): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `.kiro/settings/mcp.json`; the `hooks` component writes `.kiro/hooks/agent-kit.json` (`v1`, `PreToolUse`), and the guard blocks with exit 2. Not checked against a live Kiro.
+- New opt-in `attribution` component: a git `commit-msg` hook removes `Co-Authored-By:` lines from commits and is set through `core.hooksPath`. Refuses to replace an existing `core.hooksPath`. See [docs/INSTALLER.md](docs/INSTALLER.md#commit-attribution).
 - New acceptance eval suite in `evals/` (14 scenarios; dry run by default), with published results for Claude Code, Antigravity and Codex in the README.
 - `--components` accepts spaces after commas (`core, hooks`).
 - Graphify reruns skip `pip install` when the pinned version is already in the venv.
