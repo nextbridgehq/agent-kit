@@ -14,6 +14,7 @@ Kit:
 
 - New opt-in `hooks` component: a guard script asks for approval before dependency installs (including `curl … | sh`), commits, pushes and deploys. Claude Code asks; Gemini CLI and Codex block. Antigravity has no hook support. See [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md).
 - New `opencode` agent target (OpenCode 2.x): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `opencode.json` under `mcp.servers`; the `hooks` component adds `ask` shell permission rules there, because OpenCode cannot run the guard script. Guard: `opencode mcp add`, `plugin install` and `upgrade` need approval.
+- New `grok` agent target (Grok Build): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `.grok/config.toml`; the `hooks` component writes `.grok/hooks/agent-kit.json`, and the guard asks (camelCase payload). Not checked against a live `grok`.
 - New acceptance eval suite in `evals/` (14 scenarios; dry run by default), with published results for Claude Code, Antigravity and Codex in the README.
 - `--components` accepts spaces after commas (`core, hooks`).
 - Graphify reruns skip `pip install` when the pinned version is already in the venv.

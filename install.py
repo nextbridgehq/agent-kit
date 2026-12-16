@@ -31,7 +31,7 @@ SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion',
                        'writing-plans', 'executing-plans', 'test-driven-development',
                        'requesting-code-review')
 CONTEXT7_URL = 'https://mcp.context7.com/mcp'
-AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode')
+AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode', 'grok')
 HOOK_SCRIPT = Path('.agent-kit/hooks/guard.py')
 DISCOVERY_CHECKS = {
     'codex': 'Restart at the project root; ask for the policy version, profile, and available skills.',
@@ -40,6 +40,8 @@ DISCOVERY_CHECKS = {
     'antigravity': 'Restart; inspect active rules and skills in the Customizations UI.',
     'opencode': 'Restart at the project root (`opencode reload`); run `opencode debug config` and ask '
                 'for the policy version and available skills.',
+    'grok': 'Trust the folder (`grok --trust` or the prompt); run `grok inspect` and confirm it lists '
+            'AGENTS.md, the .agents/skills skills and any Context7 server.',
 }
 # OpenCode has no hook that can veto a shell call from a command, so the hooks component adds
 # these as `ask` permission rules in opencode.json. Narrower than the guard: prefix match only.
@@ -62,6 +64,8 @@ HOOK_CHECKS = {
              'ask for `git commit --dry-run` and confirm it is blocked.',
     'opencode': 'Ask for `git commit --dry-run` and confirm OpenCode asks for permission first '
                 '(`opencode run` has no one to answer; see docs/ENFORCEMENT.md).',
+    'grok': 'Trust the folder and its hooks (`/hooks-trust`); check /hooks lists the guard, then '
+            'ask for `git commit --dry-run` and confirm Grok asks first.',
 }
 
 
@@ -88,7 +92,7 @@ def select_agents(root, requested):
         print('AUTO: evidence suggests installed/configured agents, not the active coding agent.')
         hints = {'codex': ('.codex',), 'claude': ('CLAUDE.md', '.claude'),
                  'gemini': ('GEMINI.md', '.gemini'), 'antigravity': ('.agent',),
-                 'opencode': ('opencode.json', 'opencode.jsonc', '.opencode')}
+                 'opencode': ('opencode.json', 'opencode.jsonc', '.opencode'), 'grok': ('.grok',)}
         suggested = []
         for agent in AGENTS:
             evidence = []
@@ -303,15 +307,15 @@ def context7_plan(root, agents, core_writes):
                # OpenCode 2 nests servers under mcp.servers; 1.x used mcp.<name> directly.
                'opencode': (None, ('mcp', 'servers'), {'type': 'remote', 'url': CONTEXT7_URL})}
     for agent in agents:
-        if agent == 'codex':
-            path = guarded(root, root / '.codex/config.toml')
+        if agent in ('codex', 'grok'):  # both take the same [mcp_servers.<name>] TOML table
+            path = guarded(root, root / f'.{agent}/config.toml')
             old = path.read_text(encoding='utf-8') if path.exists() else ''
             block = f'\n[mcp_servers.context7]\nurl = "{CONTEXT7_URL}"\n'
             if old:
                 try:
                     import tomllib
                 except ImportError:
-                    raise ValueError('Python 3.11+ required to safely merge existing Codex TOML.')
+                    raise ValueError(f'Python 3.11+ required to safely merge existing {path}.')
                 data = tomllib.loads(old)
                 servers = data.get('mcp_servers', {})
                 if not isinstance(servers, dict):
@@ -361,6 +365,9 @@ def hook_configs():
         'codex': ('.codex/hooks.json', 'PreToolUse', [{'matcher': '^Bash$', 'hooks': [{
             'type': 'command', 'command': f'python3 {script} codex',
             'commandWindows': f'python {script} codex', 'timeout': 30}]}]),
+        # Own file under .grok/hooks/, so the user's hook files are never rewritten.
+        'grok': ('.grok/hooks/agent-kit.json', 'PreToolUse', [{'matcher': 'Bash', 'hooks': [{
+            'type': 'command', 'command': f'{python} {script} grok', 'timeout': 30}]}]),
     }
 
 
@@ -615,7 +622,7 @@ def main(argv=None):
     if 'hooks' in components:
         if set(agents) & set(hook_configs()):
             print('Approval hooks: ask before installs, commits, pushes, deploys '
-                  '(Claude asks; Gemini and Codex block).')
+                  '(Claude and Grok ask; Gemini and Codex block).')
         if 'opencode' in agents:
             print('Approval hooks: OpenCode gets `ask` shell permission rules for common install, '
                   'commit, push and deploy commands (prefix match; not the guard script).')

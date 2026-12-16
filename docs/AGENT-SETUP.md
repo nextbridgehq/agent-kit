@@ -48,6 +48,14 @@ Merge `template/.agent-kit/` into the target project and fill the profile. Exist
 - OpenCode 2 uses `mcp.servers.<name>` and a `permissions` array. The 1.x keys (`mcp.<name>`, `permission`) do not apply.
 - Run `opencode debug config` to see which config files loaded. Global config, global `AGENTS.md` and global plugins still apply on top of the project; review them.
 
+## Grok Build
+
+- Grok Build (`grok`) reads `AGENTS.md` and `CLAUDE.md` in every folder from the git root down to the working folder, plus `.grok/rules/`. It also reads `.claude/rules/` and `.cursor/rules/` for compatibility, so no adapter file is needed.
+- Skills: `.agents/skills/<name>/SKILL.md` is scanned, as are `.grok/skills`, `.claude/skills` and `.cursor/skills`. A higher-priority skill with the same name wins.
+- Project config is `.grok/config.toml`; only `[mcp_servers]`, `[plugins]`, `[permission]` and `[mcp]` apply from a project file. Grok also reads `.mcp.json` and `.cursor/mcp.json`; `config.toml` wins on a name clash.
+- Project config, rules and hooks load only after you trust the folder (`grok --trust` or the prompt). Run `grok inspect` to see what loaded; global `~/.grok` settings still apply on top.
+- Grok reads Cursor's project files for compatibility; it is not a Cursor replacement for this kit. Cursor itself is not a target.
+
 ## Optional global bootstrap
 
 If you want a reminder in repositories without this kit, add a short instruction through each agent's supported global configuration:

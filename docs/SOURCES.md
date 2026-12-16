@@ -12,6 +12,7 @@ Checked 2026-10-01. Documentation is version-sensitive; verify installed version
 | Gemini skills | https://geminicli.com/docs/cli/skills/ | `.agents/skills` alias and precedence |
 | Antigravity rules | https://www.antigravity.google/docs/rules | AGENTS support and include syntax |
 | Antigravity skills | https://antigravity.google/docs/skills | Surface-specific discovery paths |
+| Grok Build | https://github.com/xai-org/grok-build/tree/main/crates/codegen/xai-grok-pager/docs/user-guide | Project rules, skills, `.grok/config.toml`, MCP, hooks payload and decisions, permissions |
 | OpenCode rules | https://opencode.ai/docs/rules | AGENTS discovery and CLAUDE.md fallback |
 | OpenCode config | https://opencode.ai/docs/config, https://opencode.ai/docs/skills, https://opencode.ai/docs/mcp-servers, https://opencode.ai/docs/permissions | Config files, skill paths, `mcp.servers`, `permissions` rules |
 | Superpowers | https://github.com/obra/superpowers | Workflow family; inspect pinned release before installation |

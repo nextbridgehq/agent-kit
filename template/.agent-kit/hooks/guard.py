@@ -40,7 +40,8 @@ INSTALL = {
     # Agent hosts: MCP servers, plugins, extensions and skills are tools too.
     'claude': {'add', 'install', 'remove', 'uninstall', 'update'},
     'codex': {'add', 'install', 'remove'}, 'gemini': {'add', 'install', 'uninstall', 'update'},
-    'opencode': {'add', 'install', 'uninstall', 'upgrade', 'update'}, 'skills': {'add', 'install'},
+    'opencode': {'add', 'install', 'uninstall', 'upgrade', 'update'}, 'grok': {'add', 'install', 'remove'},
+    'skills': {'add', 'install'},
 }
 INSTALL_COMMANDS = {'install-module', 'install-package', 'install-script', 'install-psresource',
                     'update-module', 'add-appxpackage'}
@@ -150,7 +151,8 @@ REASON = ('agent-kit guard: `{match}` needs approval ({category}): this project 
 
 def decide(host, payload):
     """Return (stdout text, exit code) for one hook call."""
-    command = (payload.get('tool_input') or {}).get('command')
+    # Grok sends camelCase keys (toolInput, permissionMode); the other hosts use snake_case.
+    command = (payload.get('tool_input') or payload.get('toolInput') or {}).get('command')
     if isinstance(command, list):
         command = ' '.join(str(part) for part in command)
     if not isinstance(command, str):
@@ -163,7 +165,9 @@ def decide(host, payload):
         return json.dumps({'hookSpecificOutput': {
             'hookEventName': 'PreToolUse', 'permissionDecision': 'ask',
             'permissionDecisionReason': reason}}), 0
-    # Gemini and Codex have no "ask"; exit 2 with the reason on stderr blocks in all three hosts.
+    if host == 'grok' and payload.get('permissionMode') != 'bypassPermissions':
+        return json.dumps({'decision': 'ask', 'reason': reason}), 0
+    # Gemini and Codex have no "ask"; exit 2 with the reason on stderr blocks in every host.
     return reason, 2
 
 
@@ -171,8 +175,8 @@ def main():
     host = sys.argv[1] if len(sys.argv) > 1 else ''
     try:
         payload = json.load(sys.stdin)
-        if host not in ('claude', 'gemini', 'codex') or not isinstance(payload, dict):
-            raise ValueError('usage: guard.py claude|gemini|codex < hook-json')
+        if host not in ('claude', 'gemini', 'codex', 'grok') or not isinstance(payload, dict):
+            raise ValueError('usage: guard.py claude|gemini|codex|grok < hook-json')
         text, code = decide(host, payload)
     except Exception as exc:  # fail closed: an unreadable call is blocked, not waved through
         text, code = f'agent-kit guard error: {exc}', 2

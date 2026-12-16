@@ -29,6 +29,7 @@ Add `context7` whenever you intend to configure/recheck it; omitting it preserve
 | Gemini CLI | .gemini/settings.json | mcpServers.context7.httpUrl |
 | Antigravity | .agents/mcp_config.json | mcpServers.context7.serverUrl |
 | OpenCode | opencode.json (or an existing plain-JSON opencode.jsonc) | mcp.servers.context7, type=remote, url |
+| Grok Build | .grok/config.toml | mcp_servers.context7.url |
 
 JSON merges preserve unrelated settings and servers (formatting may change). Codex TOML retains existing text/comments and adds one table; merging an existing TOML file requires Python 3.11+ for the standard-library parser. New Codex configuration can be created with Python 3.10. Malformed or conflicting configurations stop before project writes. `--keep-existing` does not bypass an MCP server conflict.
 
