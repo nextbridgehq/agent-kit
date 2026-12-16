@@ -31,7 +31,7 @@ SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion',
                        'writing-plans', 'executing-plans', 'test-driven-development',
                        'requesting-code-review')
 CONTEXT7_URL = 'https://mcp.context7.com/mcp'
-AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode', 'grok')
+AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode', 'grok', 'kiro')
 HOOK_SCRIPT = Path('.agent-kit/hooks/guard.py')
 DISCOVERY_CHECKS = {
     'codex': 'Restart at the project root; ask for the policy version, profile, and available skills.',
@@ -42,6 +42,8 @@ DISCOVERY_CHECKS = {
                 'for the policy version and available skills.',
     'grok': 'Trust the folder (`grok --trust` or the prompt); run `grok inspect` and confirm it lists '
             'AGENTS.md, the .agents/skills skills and any Context7 server.',
+    'kiro': 'Restart or open the project in Kiro; check Agent Steering, Skills and MCP servers, '
+            'then ask for the policy version and available skills.',
 }
 # OpenCode has no hook that can veto a shell call from a command, so the hooks component adds
 # these as `ask` permission rules in opencode.json. Narrower than the guard: prefix match only.
@@ -66,6 +68,7 @@ HOOK_CHECKS = {
                 '(`opencode run` has no one to answer; see docs/ENFORCEMENT.md).',
     'grok': 'Trust the folder and its hooks (`/hooks-trust`); check /hooks lists the guard, then '
             'ask for `git commit --dry-run` and confirm Grok asks first.',
+    'kiro': 'Reload hooks in Kiro; ask for `git commit --dry-run` and confirm it is blocked.',
 }
 
 
@@ -92,7 +95,8 @@ def select_agents(root, requested):
         print('AUTO: evidence suggests installed/configured agents, not the active coding agent.')
         hints = {'codex': ('.codex',), 'claude': ('CLAUDE.md', '.claude'),
                  'gemini': ('GEMINI.md', '.gemini'), 'antigravity': ('.agent',),
-                 'opencode': ('opencode.json', 'opencode.jsonc', '.opencode'), 'grok': ('.grok',)}
+                 'opencode': ('opencode.json', 'opencode.jsonc', '.opencode'), 'grok': ('.grok',),
+                 'kiro': ('.kiro',)}
         suggested = []
         for agent in AGENTS:
             evidence = []
@@ -305,7 +309,8 @@ def context7_plan(root, agents, core_writes):
                'gemini': ('.gemini/settings.json', ('mcpServers',), {'httpUrl': CONTEXT7_URL}),
                'antigravity': ('.agents/mcp_config.json', ('mcpServers',), {'serverUrl': CONTEXT7_URL}),
                # OpenCode 2 nests servers under mcp.servers; 1.x used mcp.<name> directly.
-               'opencode': (None, ('mcp', 'servers'), {'type': 'remote', 'url': CONTEXT7_URL})}
+               'opencode': (None, ('mcp', 'servers'), {'type': 'remote', 'url': CONTEXT7_URL}),
+               'kiro': ('.kiro/settings/mcp.json', ('mcpServers',), {'url': CONTEXT7_URL})}
     for agent in agents:
         if agent in ('codex', 'grok'):  # both take the same [mcp_servers.<name>] TOML table
             path = guarded(root, root / f'.{agent}/config.toml')
@@ -371,6 +376,14 @@ def hook_configs():
     }
 
 
+def kiro_hook_entries():
+    python = 'python' if os.name == 'nt' else 'python3'
+    script = HOOK_SCRIPT.as_posix()
+    return [{'name': 'agent-kit-guard', 'trigger': 'PreToolUse',
+             'matcher': '^(?:bash|execute_bash|shell)$',
+             'action': {'type': 'command', 'command': f'{python} {script} kiro'}}]
+
+
 def opencode_rules():
     # `git commit *` also matches a bare `git commit` (OpenCode permission pattern rule).
     return [{'action': 'shell', 'resource': f'{command} *', 'effect': 'ask'} for command in OPENCODE_ASK]
@@ -394,7 +407,24 @@ def hooks_plan(root, agents, staged, recorded, keep):
         if missing:
             rules.extend(missing)
             writes.append((path, json.dumps(data, indent=2) + '\n'))
-    if not set(agents) & set(hook_configs()):
+    if 'kiro' in agents:
+        path = guarded(root, root / '.kiro/hooks/agent-kit.json')
+        data = load_json(staged_text(staged, path, '{"version": "v1", "hooks": []}'), path)
+        if not isinstance(data, dict) or data.setdefault('version', 'v1') != 'v1':
+            raise ValueError(f'Expected JSON object with version "v1": {path}')
+        entries = data.setdefault('hooks', [])
+        if not isinstance(entries, list):
+            raise ValueError(f'Expected JSON object with a hooks list: {path}')
+        expected = kiro_hook_entries()
+        ours = [entry for entry in entries if HOOK_SCRIPT.as_posix() in json.dumps(entry)]
+        if ours:
+            if ours != expected:
+                print(f'KEEP: {path} (existing agent-kit guard entry differs from this kit; '
+                      'review it manually)')
+        else:
+            entries.extend(expected)
+            writes.append((path, json.dumps(data, indent=2) + '\n'))
+    if not set(agents) & (set(hook_configs()) | {'kiro'}):
         return writes
     source, target = KIT / 'template' / HOOK_SCRIPT, guarded(root, root / HOOK_SCRIPT)
     if not target.exists():
@@ -620,9 +650,9 @@ def main(argv=None):
         print(('UPDATE guard script:' if dest.exists() else 'CREATE guard script:')
               if isinstance(content, Path) else 'MERGE approval hooks:', dest)
     if 'hooks' in components:
-        if set(agents) & set(hook_configs()):
+        if set(agents) & (set(hook_configs()) | {'kiro'}):
             print('Approval hooks: ask before installs, commits, pushes, deploys '
-                  '(Claude and Grok ask; Gemini and Codex block).')
+                  '(Claude and Grok ask; Gemini, Codex and Kiro block).')
         if 'opencode' in agents:
             print('Approval hooks: OpenCode gets `ask` shell permission rules for common install, '
                   'commit, push and deploy commands (prefix match; not the guard script).')
@@ -684,10 +714,10 @@ def main(argv=None):
             dest.write_text(content, encoding='utf-8')
     if 'hooks' in components:
         previous = state.get('hooks', {}).get('agents', []) if isinstance(state.get('hooks'), dict) else []
-        hosted = [a for a in agents if a in hook_configs() or a == 'opencode']
+        hosted = [a for a in agents if a in hook_configs() or a in ('opencode', 'kiro')]
         if hosted:
             record = {'agents': list(dict.fromkeys([*previous, *hosted]))}
-            if set(record['agents']) & set(hook_configs()):  # OpenCode alone gets rules, no guard
+            if set(record['agents']) & (set(hook_configs()) | {'kiro'}):  # OpenCode alone gets rules, no guard
                 record['script'] = HOOK_SCRIPT.as_posix()
             state['hooks'] = record
     if {'core', 'hooks'} & set(components):

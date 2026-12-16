@@ -41,6 +41,7 @@ INSTALL = {
     'claude': {'add', 'install', 'remove', 'uninstall', 'update'},
     'codex': {'add', 'install', 'remove'}, 'gemini': {'add', 'install', 'uninstall', 'update'},
     'opencode': {'add', 'install', 'uninstall', 'upgrade', 'update'}, 'grok': {'add', 'install', 'remove'},
+    'kiro': {'add', 'install', 'remove', 'uninstall'}, 'kiro-cli': {'add', 'install', 'remove', 'uninstall'},
     'skills': {'add', 'install'},
 }
 INSTALL_COMMANDS = {'install-module', 'install-package', 'install-script', 'install-psresource',
@@ -175,8 +176,8 @@ def main():
     host = sys.argv[1] if len(sys.argv) > 1 else ''
     try:
         payload = json.load(sys.stdin)
-        if host not in ('claude', 'gemini', 'codex', 'grok') or not isinstance(payload, dict):
-            raise ValueError('usage: guard.py claude|gemini|codex|grok < hook-json')
+        if host not in ('claude', 'gemini', 'codex', 'grok', 'kiro') or not isinstance(payload, dict):
+            raise ValueError('usage: guard.py claude|gemini|codex|grok|kiro < hook-json')
         text, code = decide(host, payload)
     except Exception as exc:  # fail closed: an unreadable call is blocked, not waved through
         text, code = f'agent-kit guard error: {exc}', 2

@@ -2,7 +2,7 @@
 
 Kit version: 1.4.0 | Policy version: 1.2.0 | Documentation checked: 2026-10-02
 
-A reusable, repository-local policy for Codex, Claude Code, Gemini CLI, Antigravity, OpenCode, and Grok Build. Adaptive workflow; autonomous editing and testing; approval before dependencies, commits, pushes, or deployment.
+A reusable, repository-local policy for Codex, Claude Code, Gemini CLI, Antigravity, OpenCode, Grok Build, and Kiro. Adaptive workflow; autonomous editing and testing; approval before dependencies, commits, pushes, or deployment.
 
 For automated setup, use [install.py](install.py). See [installer commands and prerequisites](docs/INSTALLER.md) and the [step-by-step usage guide](docs/USAGE-GUIDE.md) for new projects, existing codebases, team workflows, and upgrades. Preview is the default; `--apply` installs the selected components locally.
 

@@ -56,6 +56,13 @@ Merge `template/.agent-kit/` into the target project and fill the profile. Exist
 - Project config, rules and hooks load only after you trust the folder (`grok --trust` or the prompt). Run `grok inspect` to see what loaded; global `~/.grok` settings still apply on top.
 - Grok reads Cursor's project files for compatibility; it is not a Cursor replacement for this kit. Cursor itself is not a target.
 
+## Kiro
+
+- Kiro reads `AGENTS.md` at the workspace root (always active), so no extra adapter file is needed.
+- Skills: `.agents/skills/<name>/SKILL.md` is supported alongside `.kiro/skills/`. Check for duplicates if you also keep skills under `.kiro/skills/`.
+- Project MCP config is `.kiro/settings/mcp.json` under `mcpServers.<name>.url` (Streamable HTTP).
+- Project hooks live in `.kiro/hooks/*.json` (`version: "v1"`). The `hooks` component writes `.kiro/hooks/agent-kit.json` with a `PreToolUse` command hook running `guard.py kiro`. Not checked against a live Kiro.
+
 ## Optional global bootstrap
 
 If you want a reminder in repositories without this kit, add a short instruction through each agent's supported global configuration:

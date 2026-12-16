@@ -8,3 +8,6 @@ evals/results/*
 # Per-agent scored summaries are published; they must hold no local paths or transcripts.
 !evals/results/*.md
 launch/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
