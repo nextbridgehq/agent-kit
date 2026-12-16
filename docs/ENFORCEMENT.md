@@ -25,7 +25,7 @@ A shell allowlist cannot reliably classify every possible wrapper script. A broa
 
 | Category | Examples caught |
 |---|---|
-| Install | `npm/pnpm/yarn/bun install/add/ci/remove/update`, bare `yarn`, `pnpm/yarn dlx`, `pip`/`uv`/`poetry`/`pipx`/`pdm`/`conda` installs, `cargo add/install`, `go get/install`, `gem`, `bundle`, `composer`, `dotnet add`, OS package managers, `Install-Module`, `claude/codex/gemini mcp/plugin/extensions add/install` |
+| Install | `npm/pnpm/yarn/bun install/add/ci/remove/update`, bare `yarn`, `pnpm/yarn dlx`, `pip`/`uv`/`poetry`/`pipx`/`pdm`/`conda` installs, `cargo add/install`, `go get/install`, `gem`, `bundle`, `composer`, `dotnet add`, OS package managers, `Install-Module`, `claude/codex/gemini/opencode mcp/plugin/extensions add/install` |
 | Commit | `git commit/merge/cherry-pick/revert/am/rebase/commit-tree/subtree/svn`, `git -c alias.…` (an inline alias can hide a commit or push), `hg/jj/sl commit`, `svn commit` |
 | Push | `git push`, `hg/jj/sl push` |
 | Hidden | `powershell`/`pwsh -EncodedCommand` (the guard cannot read the encoded command) |
@@ -38,6 +38,7 @@ The guard checks every simple command in a line (`;`, `&&`, `|`, `$(…)`), incl
 | Claude Code | `.claude/settings.json`, `PreToolUse` on `Bash` and `PowerShell` | Permission prompt (`ask`) naming the guard. In `bypassPermissions`/`dontAsk` mode it denies instead, because ask is undocumented there. `onFailure: "block"` (Claude Code 2.1.295+) blocks the call if the hook cannot run. |
 | Gemini CLI | `.gemini/settings.json`, `BeforeTool` matching `.*shell.*` (a hedge: the shell tool is believed to be `run_shell_command`, which was not confirmed against Gemini's source) | Blocked (exit 2). Gemini hooks have no ask decision. |
 | Codex | `.codex/hooks.json`, `PreToolUse` matching `^Bash$` | Blocked (exit 2). Codex parses `ask` as a hook failure and runs the call, so the guard never sends it. |
+| OpenCode | `opencode.json`, `permissions` rules (`shell`, `ask`) for common install, commit, push and deploy commands; the guard script is not used | Permission prompt. OpenCode 2 has no command hook that can veto a shell call, so these rules match command prefixes only: `git commit *` catches `git commit -m x`, but `git -C dir commit` or a wrapper such as `sh -c "git push"` can slip past. Checked only that OpenCode 2.5.1 loads the rules (`opencode debug config`), not a live prompt. What `opencode run` does with an ask is undocumented, and `--auto` approves every rule that is not a deny. Rules in `.opencode/opencode.json` load after `opencode.json`, so a project allow rule there wins (checked on 2.5.1). |
 
 On Gemini and Codex, approval means the user runs the command, or explicitly allows it for the session by disabling hooks. No flag or environment variable lets the agent approve itself, because the agent could set it.
 

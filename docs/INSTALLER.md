@@ -58,6 +58,7 @@ python install.py --project D:/Projects/my-project --apply
 | Claude | Shared AGENTS.md + CLAUDE.md import | .claude/skills |
 | Gemini CLI | Shared AGENTS.md + .gemini/settings.json | .agents/skills |
 | Antigravity | Shared AGENTS.md | .agents/skills |
+| OpenCode | Shared AGENTS.md | .agents/skills |
 
 Every core install also includes the project profile and workflow documents. Multiple agents sharing `.agents/skills` receive one shared copy. Trail-Code/Graphify CLI installations are shared independently of the number of agents.
 
@@ -93,13 +94,16 @@ python install.py --project D:/Projects/my-project --agents claude,gemini,codex 
 | Gemini CLI | `.gemini/settings.json` | `BeforeTool`, `.*shell.*`; blocks |
 | Codex | `.codex/hooks.json` | `PreToolUse`, `^Bash$`; blocks |
 | Antigravity | none | no hook support; not configured |
+| OpenCode | `opencode.json` (or an existing plain-JSON `opencode.jsonc`) | `permissions` rules: `shell` commands such as `git commit *` resolve to `ask`; no guard script |
+
+OpenCode 2 has no command hook that can veto a shell call, so it gets permission rules instead of the guard. They are appended after any existing rules, because OpenCode applies the last match. An `opencode.jsonc` with comments stops the run before any write; add the entries by hand.
 
 Merges follow the Context7 rules. Other settings and other hooks are kept; the guard entry is appended. A rerun changes nothing. An existing guard entry (one that runs `.agent-kit/hooks/guard.py`) is kept as is and reported as `KEEP` when it differs from this kit's, so a command edited for another OS survives reruns; review it after kit upgrades. A `hooks` value that is not an object, an event that is not a list, or malformed JSON stops the run before any file is written. `guard.py` upgrades like other kit files: unedited copies update, edited ones stop (or are kept with `--keep-existing`). `core` alone never installs the guard. Each host needs a trust step before its hook runs; INSTALLED.md lists them. See [Enforcement](ENFORCEMENT.md) for the rules and what they cannot catch.
 
 ## Installed layout
 
 ```text
-.agents/skills/                  Shared copies when Codex/Gemini/Antigravity selected
+.agents/skills/                  Shared copies when Codex/Gemini/Antigravity/OpenCode selected
 .claude/skills/                  Copies when Claude selected
 .agent-kit/tools/vendor/         Exact upstream source checkouts and support assets
 .agent-kit/tools/trail-code/     Local npm installation

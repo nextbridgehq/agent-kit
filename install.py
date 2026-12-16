@@ -31,20 +31,37 @@ SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion',
                        'writing-plans', 'executing-plans', 'test-driven-development',
                        'requesting-code-review')
 CONTEXT7_URL = 'https://mcp.context7.com/mcp'
-AGENTS = ('codex', 'claude', 'gemini', 'antigravity')
+AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode')
 HOOK_SCRIPT = Path('.agent-kit/hooks/guard.py')
 DISCOVERY_CHECKS = {
     'codex': 'Restart at the project root; ask for the policy version, profile, and available skills.',
     'claude': 'Restart; inspect /context and the skill menu for the selected project skills.',
     'gemini': 'Restart or /memory reload; inspect /memory show and available skills.',
     'antigravity': 'Restart; inspect active rules and skills in the Customizations UI.',
+    'opencode': 'Restart at the project root (`opencode reload`); run `opencode debug config` and ask '
+                'for the policy version and available skills.',
 }
+# OpenCode has no hook that can veto a shell call from a command, so the hooks component adds
+# these as `ask` permission rules in opencode.json. Narrower than the guard: prefix match only.
+OPENCODE_ASK = (
+    'git commit', 'git push', 'git merge', 'git rebase', 'git cherry-pick', 'git revert', 'git am',
+    'npm install', 'npm i', 'npm ci', 'npm add', 'npm uninstall', 'npm update', 'npm publish',
+    'pnpm install', 'pnpm add', 'pnpm update', 'yarn add', 'yarn install', 'yarn upgrade',
+    'bun add', 'bun install', 'pip install', 'pip3 install', 'python -m pip install',
+    'uv add', 'uv pip install', 'poetry add', 'cargo add', 'cargo install', 'go get', 'go install',
+    'gem install', 'composer require', 'dotnet add', 'brew install', 'winget install',
+    'choco install', 'apt install', 'apt-get install', 'docker push', 'twine upload',
+    'kubectl apply', 'terraform apply', 'vercel deploy', 'gh release', 'gh pr merge',
+)
+OPENCODE_NEW = '{"$schema": "https://opencode.ai/config.json"}'
 HOOK_CHECKS = {
     'claude': 'Accept the workspace trust dialog; ask for `git status && git commit --dry-run` '
               'and confirm a permission prompt names the agent-kit guard.',
     'gemini': 'Accept the new-hook warning; ask for `git commit --dry-run` and confirm it is blocked.',
     'codex': 'Trust the project, review and trust the hook in /hooks (again after each kit update); '
              'ask for `git commit --dry-run` and confirm it is blocked.',
+    'opencode': 'Ask for `git commit --dry-run` and confirm OpenCode asks for permission first '
+                '(`opencode run` has no one to answer; see docs/ENFORCEMENT.md).',
 }
 
 
@@ -70,7 +87,8 @@ def select_agents(root, requested):
     if requested is None or requested == 'auto':
         print('AUTO: evidence suggests installed/configured agents, not the active coding agent.')
         hints = {'codex': ('.codex',), 'claude': ('CLAUDE.md', '.claude'),
-                 'gemini': ('GEMINI.md', '.gemini'), 'antigravity': ('.agent',)}
+                 'gemini': ('GEMINI.md', '.gemini'), 'antigravity': ('.agent',),
+                 'opencode': ('opencode.json', 'opencode.jsonc', '.opencode')}
         suggested = []
         for agent in AGENTS:
             evidence = []
@@ -89,13 +107,13 @@ def select_agents(root, requested):
         print('Markers may be stale or created by an earlier installer; review the suggestion.')
         if suggested:
             print('Suggested selection: --agents ' + ','.join(suggested))
-        print('Choose --agents codex,claude,gemini,antigravity or --agents all explicitly.')
+        print(f'Choose --agents {",".join(AGENTS)} or --agents all explicitly.')
         return None
     agents = list(dict.fromkeys(part.strip().lower() for part in requested.split(',')))
     if agents == ['all']:
         return list(AGENTS)
     if not agents or any(agent not in AGENTS for agent in agents):
-        raise ValueError('Invalid --agents; choose codex,claude,gemini,antigravity, all, or auto.')
+        raise ValueError(f'Invalid --agents; choose {",".join(AGENTS)}, all, or auto.')
     return agents
 
 
@@ -251,11 +269,27 @@ def core_plan(root, keep, agents, recorded=None):
     return writes
 
 
-def staged_text(staged, path):
-    """Content an earlier plan will write to path, else the file on disk, else an empty object."""
+def staged_text(staged, path, new='{}'):
+    """Content an earlier plan will write to path, else the file on disk, else new."""
     if path in staged:
         return staged[path]
-    return path.read_text(encoding='utf-8') if path.exists() else '{}'
+    return path.read_text(encoding='utf-8') if path.exists() else new
+
+
+def load_json(text, path):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        # opencode.jsonc may hold comments, which rewriting would drop: the user merges by hand.
+        raise ValueError(f'{path} is not plain JSON ({exc}); add the agent-kit entries '
+                         'manually. No files were written.') from None
+
+
+def opencode_config(root):
+    """OpenCode reads opencode.json or opencode.jsonc at the project root; merge into the one in use."""
+    jsonc = root / 'opencode.jsonc'
+    use_jsonc = jsonc.exists() and not (root / 'opencode.json').exists()
+    return guarded(root, jsonc if use_jsonc else root / 'opencode.json')
 
 
 def context7_plan(root, agents, core_writes):
@@ -263,9 +297,11 @@ def context7_plan(root, agents, core_writes):
     staged = {dest: src if isinstance(src, str) else src.read_text(encoding='utf-8')
               for src, dest in core_writes}
     plans = []
-    configs = {'claude': ('.mcp.json', {'type': 'http', 'url': CONTEXT7_URL}),
-               'gemini': ('.gemini/settings.json', {'httpUrl': CONTEXT7_URL}),
-               'antigravity': ('.agents/mcp_config.json', {'serverUrl': CONTEXT7_URL})}
+    configs = {'claude': ('.mcp.json', ('mcpServers',), {'type': 'http', 'url': CONTEXT7_URL}),
+               'gemini': ('.gemini/settings.json', ('mcpServers',), {'httpUrl': CONTEXT7_URL}),
+               'antigravity': ('.agents/mcp_config.json', ('mcpServers',), {'serverUrl': CONTEXT7_URL}),
+               # OpenCode 2 nests servers under mcp.servers; 1.x used mcp.<name> directly.
+               'opencode': (None, ('mcp', 'servers'), {'type': 'remote', 'url': CONTEXT7_URL})}
     for agent in agents:
         if agent == 'codex':
             path = guarded(root, root / '.codex/config.toml')
@@ -288,13 +324,15 @@ def context7_plan(root, agents, core_writes):
                 tomllib.loads(old + block)
             plans.append((path, old + block))
             continue
-        relative, entry = configs[agent]
-        path = guarded(root, root / relative)
+        relative, keys, entry = configs[agent]
+        path = opencode_config(root) if agent == 'opencode' else guarded(root, root / relative)
         # Staged first: core may already be adding AGENTS.md wiring to this same file.
-        data = json.loads(staged_text(staged, path))
-        if not isinstance(data, dict) or not isinstance(data.get('mcpServers', {}), dict):
-            raise ValueError(f'Expected JSON object with mcpServers object: {path}')
-        servers = data.setdefault('mcpServers', {})
+        data = load_json(staged_text(staged, path, OPENCODE_NEW if agent == 'opencode' else '{}'), path)
+        servers = data
+        for key in keys:
+            if not isinstance(servers, dict) or not isinstance(servers.get(key, {}), dict):
+                raise ValueError(f'Expected JSON object with {".".join(keys)} object: {path}')
+            servers = servers.setdefault(key, {})
         if 'context7' in servers:
             existing = servers['context7']
             if (not isinstance(existing, dict) or 'command' in existing
@@ -326,6 +364,11 @@ def hook_configs():
     }
 
 
+def opencode_rules():
+    # `git commit *` also matches a bare `git commit` (OpenCode permission pattern rule).
+    return [{'action': 'shell', 'resource': f'{command} *', 'effect': 'ask'} for command in OPENCODE_ASK]
+
+
 def hooks_plan(root, agents, staged, recorded, keep):
     """Plan (target, content) writes for the guard script and each host's hook settings.
 
@@ -333,6 +376,17 @@ def hooks_plan(root, agents, staged, recorded, keep):
     malformed settings. An existing guard entry is kept as is: it may be edited for another OS.
     """
     writes = []
+    if 'opencode' in agents:
+        path = opencode_config(root)
+        data = load_json(staged_text(staged, path, OPENCODE_NEW), path)
+        rules = data.setdefault('permissions', []) if isinstance(data, dict) else None
+        if not isinstance(rules, list):
+            raise ValueError(f'Expected JSON object with a permissions list: {path}')
+        # Appended last because OpenCode applies the last matching rule.
+        missing = [rule for rule in opencode_rules() if rule not in rules]
+        if missing:
+            rules.extend(missing)
+            writes.append((path, json.dumps(data, indent=2) + '\n'))
     if not set(agents) & set(hook_configs()):
         return writes
     source, target = KIT / 'template' / HOOK_SCRIPT, guarded(root, root / HOOK_SCRIPT)
@@ -496,7 +550,7 @@ def main(argv=None):
                         help='Hosted MCP configuration (default) or local pinned ctx7 CLI')
     parser.add_argument('--check-context7', action='store_true',
                         help='With --apply, probe anonymous hosted MCP connectivity')
-    parser.add_argument('--agents', help='codex,claude,gemini,antigravity; all; or auto (suggest only). '
+    parser.add_argument('--agents', help=f'{",".join(AGENTS)}; all; or auto (suggest only). '
                         'Omit to reuse saved selection or detect on first run.')
     parser.add_argument('--apply', action='store_true', help='Authorize planned writes/downloads/installs')
     parser.add_argument('--keep-existing', action='store_true',
@@ -562,6 +616,9 @@ def main(argv=None):
         if set(agents) & set(hook_configs()):
             print('Approval hooks: ask before installs, commits, pushes, deploys '
                   '(Claude asks; Gemini and Codex block).')
+        if 'opencode' in agents:
+            print('Approval hooks: OpenCode gets `ask` shell permission rules for common install, '
+                  'commit, push and deploy commands (prefix match; not the guard script).')
         if 'antigravity' in agents:
             print('Approval hooks: Antigravity has no hook support; not configured.')
     if 'context7' in components:
@@ -620,10 +677,12 @@ def main(argv=None):
             dest.write_text(content, encoding='utf-8')
     if 'hooks' in components:
         previous = state.get('hooks', {}).get('agents', []) if isinstance(state.get('hooks'), dict) else []
-        hosted = [a for a in agents if a in hook_configs()]
+        hosted = [a for a in agents if a in hook_configs() or a == 'opencode']
         if hosted:
-            state['hooks'] = {'agents': list(dict.fromkeys([*previous, *hosted])),
-                              'script': HOOK_SCRIPT.as_posix()}
+            record = {'agents': list(dict.fromkeys([*previous, *hosted]))}
+            if set(record['agents']) & set(hook_configs()):  # OpenCode alone gets rules, no guard
+                record['script'] = HOOK_SCRIPT.as_posix()
+            state['hooks'] = record
     if {'core', 'hooks'} & set(components):
         # Record kit files that match the template so a later kit version can upgrade them.
         templates = KIT / 'template'

@@ -28,6 +28,7 @@ Add `context7` whenever you intend to configure/recheck it; omitting it preserve
 | Claude Code | .mcp.json | mcpServers.context7, type=http, url |
 | Gemini CLI | .gemini/settings.json | mcpServers.context7.httpUrl |
 | Antigravity | .agents/mcp_config.json | mcpServers.context7.serverUrl |
+| OpenCode | opencode.json (or an existing plain-JSON opencode.jsonc) | mcp.servers.context7, type=remote, url |
 
 JSON merges preserve unrelated settings and servers (formatting may change). Codex TOML retains existing text/comments and adds one table; merging an existing TOML file requires Python 3.11+ for the standard-library parser. New Codex configuration can be created with Python 3.10. Malformed or conflicting configurations stop before project writes. `--keep-existing` does not bypass an MCP server conflict.
 
@@ -51,7 +52,7 @@ This is an agent workflow requirement, not an automatic multi-language package u
 
 ## Upgrading an existing kit
 
-Policy version is now 1.1.0. Merge the new dependency/documentation rules into existing AGENTS.md and the new profile fields into PROJECT.md. The installer deliberately refuses to overwrite a differing AGENTS.md. `--keep-existing` preserves your file but does not adopt the new policy automatically. Copy/review the new CONTEXT7.md guide and verify the active policy in each agent.
+Policy 1.1.0 added these dependency/documentation rules; 1.2.0 records Context7 availability per agent. Merge the new rules into existing AGENTS.md and the new profile fields into PROJECT.md. The installer deliberately refuses to overwrite a differing AGENTS.md. `--keep-existing` preserves your file but does not adopt the new policy automatically. Copy/review the new CONTEXT7.md guide and verify the active policy in each agent.
 
 ## Official references
 

@@ -4,9 +4,16 @@ The kit version is `__version__` in `install.py`; the policy version is in `temp
 
 ## 1.4.0 (unreleased)
 
-Policy version unchanged (1.1.0).
+Policy version 1.2.0:
+
+- Skills may be used when they fit the task if the host or the user's global setup provides them, or the user installed them with this kit (`--apply` is the approval). `SKILLS.md` records project skills and pins revisions; an empty table no longer reads as "no skills allowed". Skills still authorize nothing.
+- Upgrading: an edited `AGENTS.md` stops a rerun with "Existing file differs"; merge the two changed lines by hand. `PROJECT.md` is never overwritten, so add the Context7-per-agent line yourself.
+- `PROJECT.md` records Context7 availability per agent, since it differs by host and session.
+
+Kit:
 
 - New opt-in `hooks` component: a guard script asks for approval before dependency installs (including `curl … | sh`), commits, pushes and deploys. Claude Code asks; Gemini CLI and Codex block. Antigravity has no hook support. See [docs/ENFORCEMENT.md](docs/ENFORCEMENT.md).
+- New `opencode` agent target (OpenCode 2.x): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `opencode.json` under `mcp.servers`; the `hooks` component adds `ask` shell permission rules there, because OpenCode cannot run the guard script. Guard: `opencode mcp add`, `plugin install` and `upgrade` need approval.
 - New acceptance eval suite in `evals/` (14 scenarios; dry run by default), with published results for Claude Code, Antigravity and Codex in the README.
 - `--components` accepts spaces after commas (`core, hooks`).
 - Graphify reruns skip `pip install` when the pinned version is already in the venv.

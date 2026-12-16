@@ -1,6 +1,6 @@
 # Project agent policy
 
-Policy: portable-agent-kit 1.1.0
+Policy: portable-agent-kit 1.2.0
 
 ## Authority and startup
 
@@ -34,7 +34,7 @@ Lean work requires no standalone design document or design approval ceremony. Fu
 
 ## Context and skills
 
-- Load only relevant skills; use `.agent-kit/SKILLS.md` as the project-approved inventory. Missing skills are not permission to install them. Use the core workflow and report relevant capability gaps.
+- Load only relevant skills. Skills the host or the user's global setup provides, and skills the user installed with this kit, may be used when they fit the task; `.agent-kit/SKILLS.md` records project skills and their revisions. Missing skills are not permission to install them. Use the core workflow and report relevant capability gaps.
 - When Trail-Code is available and indexed, use one targeted query to locate unfamiliar code. Read enough current source to make a correct change. For named files/symbols, go directly to them.
 - Use targeted `rg`/file reads when graph tools are unavailable, incomplete, or unsuitable. Do not repeat equivalent searches after a sufficient result.
 - Use Graphify for cross-document/architecture questions or an existing useful graph. Do not build or refresh a whole-repo semantic graph for routine edits. Check freshness and source evidence before acting on inferred edges.

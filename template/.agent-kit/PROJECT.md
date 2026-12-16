@@ -25,7 +25,8 @@ For new projects, verify latest stable releases live before scaffolding. For exi
 |---|---|---|---|---|
 | UNSET | UNSET | UNSET | UNSET | UNSET |
 
-- Context7 transport, local CLI path, and host discovery result: UNSET
+- Context7 transport and local CLI path: UNSET
+- Context7 availability per agent (agent, date, result; it differs by host and session, so recheck the live tool list before relying on it): UNSET
 - Documentation version gaps or unverified latest-release claims: UNSET
 
 ## Commands

@@ -40,7 +40,7 @@ INSTALL = {
     # Agent hosts: MCP servers, plugins, extensions and skills are tools too.
     'claude': {'add', 'install', 'remove', 'uninstall', 'update'},
     'codex': {'add', 'install', 'remove'}, 'gemini': {'add', 'install', 'uninstall', 'update'},
-    'skills': {'add', 'install'},
+    'opencode': {'add', 'install', 'uninstall', 'upgrade', 'update'}, 'skills': {'add', 'install'},
 }
 INSTALL_COMMANDS = {'install-module', 'install-package', 'install-script', 'install-psresource',
                     'update-module', 'add-appxpackage'}

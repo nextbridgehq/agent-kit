@@ -40,6 +40,14 @@ Merge `template/.agent-kit/` into the target project and fill the profile. Exist
 - Antigravity documents `@[label](path)` as an inline include; plain `@filename` is a reference. Do not copy Claude/Gemini import assumptions across agents.
 - Prefer skills for reusable procedures over legacy workflow files.
 
+## OpenCode
+
+- OpenCode 2.x reads `AGENTS.md` from the project up to the root, plus a global `~/.config/opencode/AGENTS.md`. In a folder without `AGENTS.md` it falls back to `CLAUDE.md`, so no extra adapter file is needed.
+- Skills: `.agents/skills/<name>/SKILL.md` is a documented project location. OpenCode also searches `.opencode/skills` and `.claude/skills`, and a later source with the same skill ID overrides an earlier one; check for duplicates when Claude is also selected.
+- Project config is `opencode.json` or `opencode.jsonc` at the root. The installer merges into whichever exists; a `.jsonc` with comments must be merged by hand.
+- OpenCode 2 uses `mcp.servers.<name>` and a `permissions` array. The 1.x keys (`mcp.<name>`, `permission`) do not apply.
+- Run `opencode debug config` to see which config files loaded. Global config, global `AGENTS.md` and global plugins still apply on top of the project; review them.
+
 ## Optional global bootstrap
 
 If you want a reminder in repositories without this kit, add a short instruction through each agent's supported global configuration:

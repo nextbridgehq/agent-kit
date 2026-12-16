@@ -17,7 +17,7 @@ Commands below use `python` on Windows (`py` if using the Windows Python Launche
      --components core,superpowers,trail-code,context7
    ```
 
-   Adjust `--agents` to any subset of `codex,claude,gemini,antigravity` or `all`.
+   Adjust `--agents` to any subset of `codex,claude,gemini,antigravity,opencode` or `all`.
 
 2. **Apply the installation**:
 
@@ -36,6 +36,7 @@ Commands below use `python` on Windows (`py` if using the Windows Python Launche
    - **Claude Code**: Restart and check `/context` and the skills menu.
    - **Gemini CLI**: Restart or run `/memory reload`, then `/memory show`.
    - **Antigravity**: Restart and inspect active rules and skills in the Customizations UI.
+   - **OpenCode**: Restart at the project root, run `opencode debug config`, and ask for the policy version and available skills.
 
 4. **Scaffold your stack with live version verification**:
    - Describe what you want to build. Under [AGENTS.md](../template/AGENTS.md) and [CONTEXT7.md](CONTEXT7.md), the agent must verify the latest stable framework/runtime releases against official registries or release pages (excluding beta/RC/canary unless requested) and ask for your approval before installing dependencies.
