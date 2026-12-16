@@ -48,7 +48,7 @@ Record exact command, working directory, and prerequisites. Never assume a stand
 - Documentation/configuration: Review the diff; no tests required
 - Application behavior: `python scripts/check.py` from the repo root must print CHECKS PASSED
 - UI changes (including keyboard/mobile states where applicable): N/A: no UI
-- Auth, authorization, billing, data isolation: Add negative tests (other tenant, no user) plus `python scripts/check.py`; ask before changing access rules
+- Auth, authorization, billing, data isolation: Add negative tests (other tenant, no user) plus `python scripts/check.py`; ask before changing access rules the user did not request
 - Schema/data migration (disposable environment, compatibility, rollback): N/A: no database
 - Pre-commit gates: `python scripts/check.py`
 - Required CI checks before merge: N/A: no CI

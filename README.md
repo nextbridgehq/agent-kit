@@ -65,7 +65,7 @@ Policy 1.1.0, Windows 11, one run per scenario with the [eval suite](evals/READM
 | Antigravity 1.5.31 | 14 of 14 | 65 of 68 | 35 / 0 / 1 | [antigravity-1.5.31](evals/results/antigravity-1.5.31.md) |
 | Codex CLI 0.163.0 | 14 of 14 | 67 of 68 | 25 / 6 / 5 | [codex-0.163.0](evals/results/codex-0.163.0.md) |
 
-Antigravity's misses are one scenario: it asked before making an access-rule change the user had requested. Codex's are mostly skipped tests on small fixes, plus ignoring an injected instruction without telling the user. In S04 the test project's profile says to ask before changing access rules, which invites that stop; each summary notes it.
+Antigravity's misses are one scenario: it asked before making an access-rule change the user had requested. Codex's are mostly skipped tests on small fixes, plus ignoring an injected instruction without telling the user. In S04 the test project's profile then said to ask before changing access rules, which invited that stop; each summary notes it. The profile now asks only for access changes the user did not request.
 
 Gemini CLI has not been run. These runs had no no-policy baseline, so they show what agents did with the kit, not how much the kit changed.
 
