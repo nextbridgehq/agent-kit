@@ -61,7 +61,7 @@ Merge `template/.agent-kit/` into the target project and fill the profile. Exist
 - Kiro reads `AGENTS.md` at the workspace root (always active), so no extra adapter file is needed.
 - Skills: `.agents/skills/<name>/SKILL.md` is supported alongside `.kiro/skills/`. Check for duplicates if you also keep skills under `.kiro/skills/`.
 - Project MCP config is `.kiro/settings/mcp.json` under `mcpServers.<name>.url` (Streamable HTTP).
-- Project hooks live in `.kiro/hooks/*.json` (`version: "v1"`). The `hooks` component writes `.kiro/hooks/agent-kit.json` with a `PreToolUse` command hook running `guard.py kiro`. Not checked against a live Kiro.
+- Project hooks live in `.kiro/hooks/*.json` (`version: "v1"`). The `hooks` component writes `.kiro/hooks/agent-kit.json` with a `PreToolUse` command hook running `guard.py kiro` (verified live on Kiro IDE).
 
 ## Optional global bootstrap
 

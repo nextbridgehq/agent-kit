@@ -109,7 +109,7 @@ python install.py --project D:/Projects/my-project --agents claude,gemini,codex 
 | Antigravity | none | no hook support; not configured |
 | OpenCode | `opencode.json` (or an existing plain-JSON `opencode.jsonc`) | `permissions` rules: `shell` commands such as `git commit *` resolve to `ask`; no guard script |
 | Grok Build | `.grok/hooks/agent-kit.json` (own file) | `PreToolUse`, `Bash`; asks |
-| Kiro | `.kiro/hooks/agent-kit.json` (`version: "v1"`) | `PreToolUse`, `^(?:bash\|execute_bash\|shell)$`; blocks |
+| Kiro | `.kiro/hooks/agent-kit.json` (`version: "v1"`) | `PreToolUse`, `.*`; blocks |
 
 OpenCode 2 has no command hook that can veto a shell call, so it gets permission rules instead of the guard. They are appended after any existing rules, because OpenCode applies the last match. An `opencode.jsonc` with comments stops the run before any write; add the entries by hand.
 

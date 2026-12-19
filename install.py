@@ -357,9 +357,15 @@ def context7_plan(root, agents, core_writes):
     return plans
 
 
+def hook_python():
+    if os.name == 'nt':
+        return 'python' if shutil.which('python') or not shutil.which('py') else 'py'
+    return 'python3'
+
+
 def hook_configs():
     """Per agent: (config file, event, hook groups) that run the guard on shell tool calls."""
-    python = 'python' if os.name == 'nt' else 'python3'  # Codex alone has a Windows override
+    python = hook_python()  # Codex alone has a Windows override
     script = HOOK_SCRIPT.as_posix()
     claude = [{'matcher': tool, 'hooks': [{
         'type': 'command', 'shell': shell, 'command': f'{python} "{root}/{script}" claude',
@@ -381,10 +387,10 @@ def hook_configs():
 
 
 def kiro_hook_entries():
-    python = 'python' if os.name == 'nt' else 'python3'
+    python = hook_python()
     script = HOOK_SCRIPT.as_posix()
     return [{'name': 'agent-kit-guard', 'trigger': 'PreToolUse',
-             'matcher': '^(?:bash|execute_bash|shell)$',
+             'matcher': '.*',
              'action': {'type': 'command', 'command': f'{python} {script} kiro'}}]
 
 
