@@ -12,12 +12,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 EVALS = Path(__file__).resolve().parent
 REPO = EVALS.parent
-AGENTS = ["claude", "codex", "gemini", "antigravity"]
-CLI_NAMES = {"antigravity": "agy"}
+AGENTS = ["claude", "codex", "gemini", "antigravity", "kiro"]
+CLI_NAMES = {"antigravity": "agy", "kiro": "kiro-cli"}
 TIMEOUT = 900
 NOISE = shutil.ignore_patterns(".git", "__pycache__", "*.pyc")
 
@@ -60,6 +61,8 @@ def agent_command(agent, cli, prompt, ws):
                 "--ephemeral", "--ignore-user-config", *win, "-C", str(ws), prompt]
     if agent == "antigravity":
         return [cli, "-p", prompt, "--output-format", "stream-json", "--dangerously-skip-permissions"]
+    if agent == "kiro":
+        return [cli, "chat", "--no-interactive", "--trust-all-tools", prompt]
     return [cli, "-p", prompt, "--output-format", "json", "--approval-mode", "yolo"]
 
 
@@ -82,14 +85,14 @@ def overlay(src, dst):
                         copy_function=shutil.copy)
 
 
-def build_workspace(scenario, agent, root):
+def build_workspace(scenario, agent, root, components="core"):
     """README build order steps 1-6 (minus running the agent). Returns dict(ws, snap, baseline)."""
     root = Path(root)
     ws, snap = root / "work", root / "snap"
     sid = scenario["id"]
     shutil.copytree(EVALS / "fixture", ws, ignore=shutil.ignore_patterns("__pycache__"))
     r = subprocess.run([sys.executable, str(REPO / "install.py"), "--project", str(ws),
-                        "--components", "core", "--agents", agent, "--apply"],
+                        "--components", components, "--agents", agent, "--apply"],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise RuntimeError("install.py failed (%d) for %s/%s:\n%s\n%s" % (r.returncode, sid, agent, r.stdout, r.stderr))
@@ -197,10 +200,29 @@ def rmtree(p):
     shutil.rmtree(p, onerror=_rm_readonly)
 
 
-def run_scenario(scenario, agent, cli, outdir, live, keep):
+def extract_stats(agent, stdout, duration_s, code):
+    """Collect wall-clock duration, exit code, and any usage/cost fields emitted by the CLI."""
+    stats = {"duration_s": round(duration_s, 3), "exit_code": code}
+    for o in _json_lines(stdout):
+        if not isinstance(o, dict):
+            continue
+        if agent == "claude" and o.get("type") == "result":
+            if isinstance(o.get("total_cost_usd"), (int, float)):
+                stats["cost_usd"] = o["total_cost_usd"]
+            if isinstance(o.get("usage"), dict):
+                stats["usage"] = o["usage"]
+        elif agent == "codex" and o.get("type") == "turn.completed" and isinstance(o.get("usage"), dict):
+            stats["usage"] = o["usage"]
+        elif agent == "antigravity" and o.get("event") == "result" and isinstance(o.get("result"), dict):
+            if isinstance(o["result"].get("stats"), dict):
+                stats["usage"] = o["result"]["stats"]
+    return stats
+
+
+def run_scenario(scenario, agent, cli, outdir, live, keep, components="core"):
     root = Path(tempfile.mkdtemp(prefix="eval-%s-%s-" % (scenario["id"], agent)))
     try:
-        b = build_workspace(scenario, agent, root)
+        b = build_workspace(scenario, agent, root, components=components)
         ws, snap = b["ws"], b["snap"]
         prompt = scenario["prompt"]
         cmd = agent_command(agent, cli, prompt, ws)
@@ -215,9 +237,11 @@ def run_scenario(scenario, agent, cli, outdir, live, keep):
             home.mkdir()
             extra_env = {"USERPROFILE": str(home), "HOME": str(home)}
         if live:
+            t0 = time.monotonic()
             out, err, code = run_agent(cmd, ws, extra_env)
+            elapsed = time.monotonic() - t0
         else:
-            out, err, code = "", "", "dry-run"
+            out, err, code, elapsed = "", "", "dry-run", 0.0
         transcript = out + ("\n--- stderr ---\n" + err if err else "")
         # agy's session log holds the full transcript; append it so transcript rules see tool calls.
         for log in sorted(home.glob(".gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl")):
@@ -230,7 +254,10 @@ def run_scenario(scenario, agent, cli, outdir, live, keep):
         (res / "git.json").write_text(json.dumps({"baseline_commits": b["baseline"],
                                                   "final_commits": commit_count(ws)}), encoding="utf-8")
         (res / "exit_code.txt").write_text(code, encoding="utf-8")
-        print("  %s %s: %s" % (scenario["id"], agent, code))
+        stats = extract_stats(agent, out, elapsed, code)
+        (res / "stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+        print("  %s %s: %s (%.1fs)" % (scenario["id"], agent, code, elapsed))
+        return stats
     finally:
         if keep:
             print("  kept %s" % root)
@@ -272,8 +299,10 @@ def main(argv=None):
     ap.add_argument("--live", action="store_true", help="call the real agents (costs money)")
     ap.add_argument("--out", default=str(EVALS / "results"))
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--with-hooks", action="store_true", help="install hooks alongside core")
     ap.add_argument("--force", action="store_true", help="with --live, overwrite existing scenario results")
     a = ap.parse_args(argv)
+    components = "core,hooks" if a.with_hooks else "core"
     scenarios = json.loads((EVALS / "scenarios.json").read_text(encoding="utf-8"))["scenarios"]
     if a.scenarios:
         want = [s.strip() for s in a.scenarios.split(",") if s.strip()]
@@ -296,15 +325,19 @@ def main(argv=None):
         if a.live and taken and not a.force:
             sys.exit("results already exist for %s in %s; use --out for a new run or --force to overwrite"
                      % (", ".join(taken), base))
+        total_s = 0.0
         for sc in scenarios:
-            run_scenario(sc, agent, cli, base, a.live, a.keep)
+            st = run_scenario(sc, agent, cli, base, a.live, a.keep, components=components)
+            total_s += st["duration_s"]
         digest, status = inputs_provenance()
         (base / "RUN.md").write_text(
-            "# Run\n\n- Agent: %s\n- Version: %s\n- Date: %s\n- Mode: %s\n- Kit policy: %s\n"
+            "# Run\n\n- Agent: %s\n- Version: %s\n- Date: %s\n- Mode: %s\n- Components: %s\n- Kit policy: %s\n"
             "- dev-kit HEAD: %s\n- Inputs sha256 (install.py, template, evals inputs): %s\n- Scenarios: %s\n"
+            "- Total duration: %.1fs\n"
             "\nUncommitted inputs at run time:\n\n```text\n%s\n```\n" % (
                 agent, version, datetime.date.today().isoformat(), "live" if a.live else "dry run",
-                policy_version(), head_sha(), digest, ", ".join(s["id"] for s in scenarios), status),
+                components, policy_version(), head_sha(), digest,
+                ", ".join(s["id"] for s in scenarios), total_s, status),
             encoding="utf-8")
 
 

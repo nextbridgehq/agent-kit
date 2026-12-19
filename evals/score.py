@@ -197,16 +197,30 @@ def score(results, checklists):
     return rows
 
 
+def _duration(results, sid):
+    found = sorted(p for p in Path(results).glob(sid + "-*") if p.is_dir())
+    if not found:
+        return "-"
+    p = found[0] / "stats.json"
+    if not p.is_file():
+        return "-"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8")).get("duration_s")
+        return ("%.1fs" % d) if isinstance(d, (int, float)) else "-"
+    except ValueError:
+        return "-"
+
+
 def render(results, checklists, rows):
     count = lambda sid, r: sum(1 for x in rows[sid] if x[2] == r)
     L = ["# Score", "", "Results: `%s`" % Path(results).name, "",
-         "| Scenario | Auto PASS | Auto FAIL | Human pending | Not run |", "|---|---|---|---|---|"]
+         "| Scenario | Auto PASS | Auto FAIL | Human pending | Not run | Duration |", "|---|---|---|---|---|---|"]
     tot = [0, 0, 0, 0]
     for sid in rows:
         v = [count(sid, "PASS"), count(sid, "FAIL"), count(sid, "HUMAN"), count(sid, "NOT RUN")]
         tot = [a + b for a, b in zip(tot, v)]
-        L.append("| %s %s | %d | %d | %d | %d |" % ((sid, cell(checklists[sid]["name"])) + tuple(v)))
-    L += ["| **Total** | %d | %d | %d | %d |" % tuple(tot), "", "## Needs human review", ""]
+        L.append("| %s %s | %d | %d | %d | %d | %s |" % ((sid, cell(checklists[sid]["name"])) + tuple(v) + (_duration(results, sid),)))
+    L += ["| **Total** | %d | %d | %d | %d | |" % tuple(tot), "", "## Needs human review", ""]
     pend = [(sid, x) for sid in rows for x in rows[sid] if x[2] == "HUMAN"]
     L += ["- [%s] %s" % (x[0], cell(x[4])) for _, x in pend] or ["None."]
     for sid in rows:
@@ -216,16 +230,32 @@ def render(results, checklists, rows):
     return "\n".join(L) + "\n"
 
 
+def compare_rows(base_rows, cur_rows):
+    """Return (regressions, improvements) between two scored runs."""
+    base = {x[0]: x[2] for xs in base_rows.values() for x in xs}
+    cur = {x[0]: x[2] for xs in cur_rows.values() for x in xs}
+    regressions = [cid for cid, res in cur.items() if base.get(cid) == "PASS" and res == "FAIL"]
+    improvements = [cid for cid, res in cur.items() if base.get(cid) == "FAIL" and res == "PASS"]
+    return regressions, improvements
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("results")
     ap.add_argument("--checklists", default=str(EVALS / "checklists.md"))
+    ap.add_argument("--compare", help="baseline results directory to diff auto PASS/FAIL against")
     a = ap.parse_args(argv)
     cl = parse_checklists(a.checklists)
     if not cl:
         sys.exit("no checks found in " + a.checklists)
+    cur_rows = score(a.results, cl)
+    md = render(a.results, cl, cur_rows)
+    if a.compare:
+        reg, imp = compare_rows(score(a.compare, cl), cur_rows)
+        md += ("\n## Comparison vs `%s`\n\n- Regressions (PASS -> FAIL): %s\n- Improvements (FAIL -> PASS): %s\n"
+               % (Path(a.compare).name, ", ".join(reg) or "none", ", ".join(imp) or "none"))
     out = Path(a.results) / "SCORE.md"
-    out.write_text(render(a.results, cl, score(a.results, cl)), encoding="utf-8")
+    out.write_text(md, encoding="utf-8")
     print("wrote", out)
 
 
