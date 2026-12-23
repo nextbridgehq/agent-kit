@@ -167,6 +167,8 @@ Commands stop on failure. Earlier successful components and partial downloads ma
 
 The Graphify pin has moved from the unofficial `vchain/graphifyy` fork to the official `Graphify-Labs/graphify` repository. An existing `.agent-kit/tools/vendor/graphify` checkout from the fork is refused as unexpected; review and remove that folder, then rerun.
 
+The `attribution` component refuses before writing any files if `core.hooksPath` is already set to another directory, or if `.git/hooks` contains any active (non-`.sample`) hook that setting `core.hooksPath` would disable. Move existing hooks to `.agent-kit/githooks` or integrate the `commit-msg` logic by hand, then rerun.
+
 Core installs record a SHA-256 hash of each kit file that matches the template in `install-state.json` (`core.templates`). On a later run with a newer kit, a file whose content still matches its recorded hash was never edited, so it is updated and shown as `UPDATE (unedited kit file)`. A file you edited still stops for a manual merge, or is kept with `--keep-existing`. PROJECT.md and SKILLS.md are never updated. Projects installed before hashes were recorded need one manual merge; later upgrades are automatic for unedited files.
 
 Core reruns preserve project profiles. CLI installs reuse their local directories. Changed skill content is treated as a conflict, not an invitation to upgrade. Updates require reviewing new pins and revisions deliberately.

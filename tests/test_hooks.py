@@ -112,7 +112,29 @@ class HooksInstallTests(unittest.TestCase):
             before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()
                       and p.name != 'install-state.json'}
             self.assertEqual(self.invoke(root, '--apply'), 0)
-            self.assertEqual(before, {p: p.read_bytes() for p in before})
+            after = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()
+                     and p.name != 'install-state.json'}
+            self.assertEqual(before, after)
+
+    def test_upgrade_replaces_previous_kiro_guard_matcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '.kiro/hooks').mkdir(parents=True)
+            previous = {**installer.kiro_hook_entries()[0], 'matcher': '^(?:bash|execute_bash|shell)$'}
+            path = root / '.kiro/hooks/agent-kit.json'
+            path.write_text(json.dumps({'version': 'v1', 'hooks': [previous]}))
+            with patch('sys.stdout', new_callable=io.StringIO) as out:
+                self.assertEqual(installer.main(['--project', str(root), '--agents', 'kiro',
+                                                 '--components', 'hooks', '--apply']), 0)
+            self.assertNotIn('KEEP', out.getvalue())
+            self.assertEqual([e['matcher'] for e in json.loads(path.read_text())['hooks']], ['.*'])
+
+    def test_codex_windows_command_uses_windows_launcher(self):
+        def which(name):
+            return 'C:/py.exe' if name == 'py' else None
+        with patch.object(installer.os, 'name', 'nt'), patch.object(installer.shutil, 'which', which):
+            codex = installer.hook_configs()['codex'][2][0]['hooks'][0]
+        self.assertEqual(codex['commandWindows'], f'py {installer.HOOK_SCRIPT.as_posix()} codex')
 
     def test_preview_writes_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -248,7 +270,9 @@ class AttributionTests(unittest.TestCase):
             before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()
                       and p.name != 'install-state.json' and '.git' not in p.relative_to(root).parts}
             self.assertEqual(self.invoke_attribution(root, '--apply'), 0)
-            self.assertEqual(before, {p: p.read_bytes() for p in before})
+            after = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()
+                     and p.name != 'install-state.json' and '.git' not in p.relative_to(root).parts}
+            self.assertEqual(before, after)
 
     @unittest.skipUnless(shutil_which('git'), 'needs git')
     def test_other_hooks_path_stops_before_any_write(self):
@@ -260,6 +284,17 @@ class AttributionTests(unittest.TestCase):
                 self.invoke_attribution(root, '--apply')
             self.assertFalse((root / installer.GIT_HOOK).exists())
             self.assertEqual(self.git(root, 'config', '--get', 'core.hooksPath').stdout.strip(), '.husky')
+
+    @unittest.skipUnless(shutil_which('git'), 'needs git')
+    def test_active_git_hook_stops_before_any_write(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.git(root, 'init', '-q')
+            (root / '.git/hooks/pre-commit').write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                self.invoke_attribution(root, '--apply')
+            self.assertFalse((root / installer.GIT_HOOK).exists())
+            self.assertEqual(self.git(root, 'config', '--get', 'core.hooksPath').returncode, 1)
 
     def test_core_alone_does_not_install_commit_hook(self):
         with tempfile.TemporaryDirectory() as folder:

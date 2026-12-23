@@ -379,7 +379,7 @@ def hook_configs():
             'timeout': 10000}]}]),
         'codex': ('.codex/hooks.json', 'PreToolUse', [{'matcher': '^Bash$', 'hooks': [{
             'type': 'command', 'command': f'python3 {script} codex',
-            'commandWindows': f'python {script} codex', 'timeout': 30}]}]),
+            'commandWindows': f'{python} {script} codex', 'timeout': 30}]}]),
         # Own file under .grok/hooks/, so the user's hook files are never rewritten.
         'grok': ('.grok/hooks/agent-kit.json', 'PreToolUse', [{'matcher': 'Bash', 'hooks': [{
             'type': 'command', 'command': f'{python} {script} grok', 'timeout': 30}]}]),
@@ -428,7 +428,11 @@ def hooks_plan(root, agents, staged, recorded, keep):
         expected = kiro_hook_entries()
         ours = [entry for entry in entries if HOOK_SCRIPT.as_posix() in json.dumps(entry)]
         if ours:
-            if ours != expected:
+            previous = {**expected[0], 'matcher': '^(?:bash|execute_bash|shell)$'}
+            if ours == [previous]:
+                entries[entries.index(ours[0])] = expected[0]
+                writes.append((path, json.dumps(data, indent=2) + '\n'))
+            elif ours != expected:
                 print(f'KEEP: {path} (existing agent-kit guard entry differs from this kit; '
                       'review it manually)')
         else:
@@ -742,6 +746,16 @@ def main(argv=None):
             raise ValueError(f'core.hooksPath is already {current_hooks!r}; the attribution component '
                              'will not replace it. Move the commit-msg logic there by hand. '
                              'No files were written.')
+        if current_hooks is None:
+            hooks_dir = Path(run(['git', '-C', str(root), 'rev-parse', '--git-path', 'hooks'], capture=True))
+            if not hooks_dir.is_absolute():
+                hooks_dir = root / hooks_dir
+            existing = sorted(p.name for p in hooks_dir.iterdir()
+                              if p.is_file() and not p.name.endswith('.sample')) if hooks_dir.is_dir() else []
+            if existing:
+                raise ValueError(f'.git/hooks already has active hook(s) ({", ".join(existing)}); '
+                                 'setting core.hooksPath would disable them. Move them to '
+                                 f'{HOOKS_PATH} or integrate the commit-msg logic by hand. No files were written.')
     npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
     if 'trail-code' in components or ('context7' in components and args.context7_mode == 'cli'):
         if not npm or not shutil.which('node'):
