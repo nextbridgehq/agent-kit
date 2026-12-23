@@ -11,6 +11,7 @@ Sources to evaluate:
 - [Superpowers](https://github.com/obra/superpowers)
 - [Trail-Code](https://github.com/trailhq/Trail-Code) (formerly Graft)
 - [Graphify](https://github.com/Graphify-Labs/graphify) (official repository of the PyPI `graphifyy` package)
+- [Impeccable](https://github.com/pbakaus/impeccable) (UI design and polish skills; pin to a verified release/commit before installing)
 - [Agent Skills specification](https://agentskills.io/specification)
 
 The short scope-control skills discussed in this chat came from the local installed collection. This kit does not redistribute them or claim an upstream source/license for them. Verify provenance before sharing their contents.
@@ -58,6 +59,13 @@ Choose a bounded corpus with a clear question. Exclude credentials, private data
 Build once when recurring questions justify it. Use incremental updates where supported; test deletion/rename handling before trusting freshness. Prefer `--no-viz` when only retrieval is required, and query small subgraphs. Reserve visualizations and deep extraction for work that needs them.
 
 Treat EXTRACTED, INFERRED, and AMBIGUOUS edges differently. Verify implementation decisions against current source. Keep generated answers distinguishable from primary evidence so repeated summaries do not turn speculation into apparent fact.
+
+## Impeccable (UI skills)
+
+Impeccable is documented as an optional third-party reference only; `install.py` does not install it and no UI skills are approved by default.
+
+- **Pin and inspect:** Select a specific release or commit, review its instructions, scripts, and license, and record the pinned revision in the project inventory before copying into `.agents/skills/` (and `.claude/skills/` where needed).
+- **No eval coverage:** None of the kit's current evals test UI work. Verify rendered output, accessibility, and project design constraints directly rather than treating skill guidance as verified.
 
 ## Measure value
 
