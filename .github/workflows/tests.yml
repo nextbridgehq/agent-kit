@@ -12,12 +12,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ['3.10', '3.11', '3.12', '3.13']
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Run offline tests
@@ -26,3 +26,38 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python -m unittest discover -s tests -v
+
+  unittest-macos:
+    # Single runner for all four Python versions so concurrent macOS jobs do not
+    # queue behind each other in 5-minute retry slots and hit the 15m acquisition cap.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+      - name: Run offline tests (3.10)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python --version && python -m unittest discover -s tests -v
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Run offline tests (3.11)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python --version && python -m unittest discover -s tests -v
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Run offline tests (3.12)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python --version && python -m unittest discover -s tests -v
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Run offline tests (3.13)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python --version && python -m unittest discover -s tests -v
