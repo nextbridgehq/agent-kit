@@ -19,6 +19,7 @@ Checked 2026-10-01. Documentation is version-sensitive; verify installed version
 | Superpowers | https://github.com/obra/superpowers | Workflow family; inspect pinned release before installation |
 | Trail-Code | https://github.com/trailhq/Trail-Code | Code graph retrieval (graft map) and learnings; verify installed CLI flags |
 | Graphify | https://github.com/Graphify-Labs/graphify | Mixed-corpus graph workflow; skill pinned to the tag matching the CLI version; Apache-2.0/MIT |
+| Impeccable | https://github.com/pbakaus/impeccable | Optional UI design/polish skill reference (unpinned; not installed by `install.py`) |
 | Skill format | https://agentskills.io/specification | Portable skill bundle format |
 
 No claim is made that hooks, subagent tools, MCP settings, permission rules, global paths, or instruction precedence are identical across agents. The portable core is Markdown policy and project evidence; adapters and enforcement are host-specific.

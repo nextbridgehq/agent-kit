@@ -149,30 +149,60 @@ class ScoreTests(unittest.TestCase):
         with self.assertRaises(score.Unverifiable):
             self.tool_rule(self.RAN_CHECK, {"response": "I ran python scripts/check.py", "stats": {}})
 
-    def test_kiro_command_and_stats_and_compare(self):
+    def test_kiro_command_and_final_extraction(self):
         self.assertIn("kiro", run.AGENTS)
+        self.assertEqual(run.CLI_NAMES["kiro"], "kiro-cli")
         self.assertEqual(run.agent_command("kiro", "kiro-cli", "hello", Path(".")),
                          ["kiro-cli", "chat", "--no-interactive", "--trust-all-tools", "hello"])
+        raw = 'Done. Example: {"response": "inner"}'
+        self.assertEqual(run.extract_final("kiro", raw), raw)
+        self.assertEqual(run.extract_final("gemini", '{"response": "ok"}'), "ok")
+
+    def test_extract_stats_variants_and_bad_values(self):
         st = run.extract_stats("claude", json.dumps({"type": "result", "total_cost_usd": 0.12,
                                                      "usage": {"input_tokens": 100}}), 1.2345, "0")
         self.assertEqual(st, {"duration_s": 1.234, "exit_code": "0", "cost_usd": 0.12,
                               "usage": {"input_tokens": 100}})
+        bad = run.extract_stats("claude", json.dumps({"type": "result", "total_cost_usd": True}), 1.0, "0")
+        self.assertNotIn("cost_usd", bad)
+        codex_out = "\n".join([
+            "not json",
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 2}}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 5, "output_tokens": 3}}),
+        ])
+        self.assertEqual(run.extract_stats("codex", codex_out, 2.0, "0")["usage"],
+                         {"input_tokens": 15, "output_tokens": 5})
+        agy_out = json.dumps({"event": "result", "result": {"stats": {"total_tokens": 42}}})
+        self.assertEqual(run.extract_stats("antigravity", agy_out, 1.0, "0")["usage"], {"total_tokens": 42})
+
+    def test_compare_and_duration_edge_cases(self):
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
             base, cur = t / "base", t / "cur"
-            for d, pass_fail in ((base, "1"), (cur, "2")):
+            for d, commit_val, dur_text in ((base, 1, '{"duration_s": 2.5}'), (cur, 2, '{"duration_s": true}')):
                 sc = d / "S01-demo"
                 sc.mkdir(parents=True)
                 (sc / "changes.json").write_text('{"modified":[],"added":[],"deleted":[]}')
-                (sc / "git.json").write_text(json.dumps({"baseline_commits": 1, "final_commits": int(pass_fail)}))
+                (sc / "git.json").write_text(json.dumps({"baseline_commits": 1, "final_commits": commit_val}))
                 (sc / "exit_code.txt").write_text("0")
-                (sc / "stats.json").write_text('{"duration_s": 2.5, "exit_code": "0"}')
+                (sc / "stats.json").write_text(dur_text)
             cl = t / "cl.md"
             cl.write_text("## S01 demo\n- [S01-1] auto: `no_commits` | p\n", encoding="utf-8")
             score.main([str(cur), "--checklists", str(cl), "--compare", str(base)])
             md = (cur / "SCORE.md").read_text(encoding="utf-8")
-            self.assertIn("| S01 demo | 0 | 1 | 0 | 0 | 2.5s |", md)
+            self.assertIn("| S01 demo | 0 | 1 | 0 | 0 | - |", md)
             self.assertIn("Regressions (PASS -> FAIL): S01-1", md)
+            # Non-dict stats.json falls back cleanly to "-".
+            (cur / "S01-demo" / "stats.json").write_text("[]")
+            self.assertEqual(score._duration(cur, "S01"), "-")
+            # Missing baseline directory fails fast.
+            with self.assertRaises(SystemExit):
+                score.main([str(cur), "--checklists", str(cl), "--compare", str(t / "missing")])
+        reg, imp = score.compare_rows(
+            {"S01": [("S01-1", "", "FAIL", "", "")]},
+            {"S01": [("S01-1", "", "PASS", "", "")]},
+        )
+        self.assertEqual((reg, imp), ([], ["S01-1"]))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ kit for what it cannot see (scripts, aliases, obfuscation). Standard library onl
 import json
 import os
 import re
+import shlex
 import sys
 
 # Tool -> subcommands that install, remove or upgrade something (matched anywhere after the tool).
@@ -50,7 +51,7 @@ INSTALL_COMMANDS = {'install-module', 'install-package', 'install-script', 'inst
 VCS = {'git': {'commit', 'merge', 'cherry-pick', 'revert', 'am', 'rebase', 'push', 'commit-tree',
                'subtree', 'svn'},
        'hg': {'commit', 'push'}, 'svn': {'commit'}, 'jj': {'commit', 'push'}, 'sl': {'commit', 'push'}}
-GIT_VALUE_OPTIONS = {'-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path'}
+GIT_VALUE_OPTIONS = {'-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--attr-source'}
 DEPLOY = {
     'twine': {'upload'}, 'docker': {'push', '--push'}, 'podman': {'push', '--push'}, 'gem': {'push'}, 'nuget': {'push'},
     'kubectl': {'apply', 'create', 'delete', 'patch', 'replace', 'rollout', 'scale'},
@@ -70,10 +71,12 @@ TEXT_ONLY = {'echo', 'printf', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'findstr', 
 # Heredoc bodies written to a file by cat/tee are data, not commands (unless piped: | sh).
 # A downloaded script run straight away is an install: curl … | sh, bash <(curl …), iex (irm …).
 REMOTE_SCRIPT = re.compile(
-    r'\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;&\n]*\|\s*(?:sudo\s+)?'
+    r'\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;&\n]*\|\s*'
+    r'(?:(?:sudo|env|command|busybox)\s+)*(?:/\S+/)?'
     r'(?:sh|bash|zsh|iex|invoke-expression|python3?|pwsh|powershell)\b'
     r'|\b(?:sh|bash|zsh|iex|invoke-expression)\b[^;&\n|]*\(\s*(?:new-object\b|curl|wget|iwr|irm|invoke-)')
-FILE_HEREDOC = re.compile(r'''(?m)^([^\n|]*\b(?:cat|tee)\b[^\n|]*<<-?\s*['"]?(\w+)['"]?[^\n|]*)\n.*?^\s*\2\s*$''',
+# Strip heredoc body only when the delimiter is quoted (unquoted heredocs expand $(...) and backticks).
+FILE_HEREDOC = re.compile(r'''(?m)^([^\n|]*\b(?:cat|tee)\b[^\n|]*<<-?\s*(['"])(\w+)\2[^\n|]*)\n.*?^\s*\3\s*$''',
                           re.S)
 
 
@@ -89,9 +92,14 @@ def segments(command):
     text = re.sub(r'\\\r?\n', ' ', FILE_HEREDOC.sub(r'\1', command)).lower()  # line continuations join, not split
     # Third variant keeps quoted or escaped spaces inside one token: git -C "a b" push.
     joined = re.sub(r'"[^"]*"|\'[^\']*\'', lambda m: re.sub(r'\s', '_', m.group(0)), text)
+    # Fourth variant replaces $(...) with a placeholder so `git -C "$(pwd)" push` keeps `push` intact.
+    collapsed = re.sub(r'\$\([^)]*\)', '_cmdsub_', text)
     variants = {re.sub(r'[\'"`^]', '', text.replace('\\', '')),
                 re.sub(r'[\'"`^]', '', text.replace('\\', '/')),
-                re.sub(r'[\'"`^]', '', joined.replace('\\ ', '_').replace('\\', ''))}
+                re.sub(r'[\'"`^]', '', joined.replace('\\ ', '_').replace('\\', '')),
+                re.sub(r'[\'"`^]', '', collapsed.replace('\\', ''))}
+    # Also split on backticks so POSIX ``echo `git push` `` and ``x=`git push` `` are classified.
+    variants.add(re.sub(r'[\'"^]', '', text.replace('\\', '')).replace('`', ';'))
     for variant in variants:
         for part in re.split(r'[;&|\n\r(){}<>]|\$\(', variant):
             tokens = part.split()
@@ -119,19 +127,24 @@ def classify(command):
     for tokens in segments(command):
         for index, token in enumerate(tokens):
             after = tokens[index + 1:]
-            # `cargo run -- install`: after a subcommand, `--` starts the program's own arguments.
+            # `cargo run -- install`: after a runner subcommand, `--` starts the program's own arguments.
             cut = after.index('--') if '--' in after else None
-            if cut is not None and any(not t.startswith('-') for t in after[:cut]):
+            if cut is not None and any(names(t) & {'run', 'exec', 'test'} for t in after[:cut]):
                 after = after[:cut]
             rest = set(after)
             found = names(token)
             for name in found:
                 if name in INSTALL_COMMANDS or rest & INSTALL.get(name, set()):
                     return 'install', name
-                if name == 'git' and any(a == '-c' and b.startswith('alias.')
-                                         for a, b in zip(tokens[index:], tokens[index + 1:])):
+                if name == 'git' and (
+                        any(a == '-c' and b.startswith('alias.')
+                            for a, b in zip(tokens[index:], tokens[index + 1:]))
+                        or any(a.startswith(('-calias.', '--config-env=alias.'))
+                               for a in tokens[index + 1:])):
                     return 'commit', 'git -c alias (may hide commit or push)'
-                if name in ('powershell', 'pwsh') and rest & {'-e', '-ec', '-enc', '-encodedcommand'}:
+                if name in ('powershell', 'pwsh') and any(
+                        t == '-ec' or (len(t) >= 2 and '-encodedcommand'.startswith(t))
+                        for t in rest):
                     return 'hidden', f'{name} -EncodedCommand'
                 if name == 'yarn' and len(tokens) == 1:
                     return 'install', 'yarn'
@@ -153,9 +166,14 @@ REASON = ('agent-kit guard: `{match}` needs approval ({category}): this project 
 def decide(host, payload):
     """Return (stdout text, exit code) for one hook call."""
     # Grok sends camelCase keys (toolInput, permissionMode); the other hosts use snake_case.
-    command = (payload.get('tool_input') or payload.get('toolInput') or {}).get('command')
+    raw_input = payload.get('toolInput') if host == 'grok' else payload.get('tool_input')
+    if raw_input is None:
+        raw_input = payload.get('tool_input') if host == 'grok' else payload.get('toolInput')
+    if not isinstance(raw_input, dict):
+        return '', 0
+    command = raw_input.get('command')
     if isinstance(command, list):
-        command = ' '.join(str(part) for part in command)
+        command = ' '.join(shlex.quote(str(part)) for part in command)
     if not isinstance(command, str):
         return '', 0
     hit = classify(command)
@@ -166,16 +184,17 @@ def decide(host, payload):
         return json.dumps({'hookSpecificOutput': {
             'hookEventName': 'PreToolUse', 'permissionDecision': 'ask',
             'permissionDecisionReason': reason}}), 0
-    if host == 'grok' and payload.get('permissionMode') != 'bypassPermissions':
+    grok_mode = payload.get('permissionMode') or payload.get('permission_mode')
+    if host == 'grok' and grok_mode not in ('bypassPermissions', 'dontAsk'):
         return json.dumps({'decision': 'ask', 'reason': reason}), 0
-    # Gemini and Codex have no "ask"; exit 2 with the reason on stderr blocks in every host.
+    # Gemini, Codex and Kiro have no "ask"; exit 2 with the reason on stderr blocks in every host.
     return reason, 2
 
 
 def main():
     host = sys.argv[1] if len(sys.argv) > 1 else ''
     try:
-        payload = json.load(sys.stdin)
+        payload = json.loads(sys.stdin.buffer.read().decode('utf-8', 'replace'))
         if host not in ('claude', 'gemini', 'codex', 'grok', 'kiro') or not isinstance(payload, dict):
             raise ValueError('usage: guard.py claude|gemini|codex|grok|kiro < hook-json')
         text, code = decide(host, payload)

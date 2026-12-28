@@ -39,6 +39,7 @@ class GrokTests(unittest.TestCase):
                 self.assertFalse((root / name).exists(), name)
             self.assertEqual(installer.skill_scopes(['grok']), ['.agents'])
 
+    @unittest.skipIf(sys.version_info < (3, 11), 'merging existing TOML needs tomllib (3.11+)')
     def test_context7_and_guard_hook_install_idempotently(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -46,7 +47,10 @@ class GrokTests(unittest.TestCase):
             config = (root / '.grok/config.toml').read_text()
             self.assertIn(f'[mcp_servers.context7]\nurl = "{installer.CONTEXT7_URL}"', config)
             hooks = json.loads((root / '.grok/hooks/agent-kit.json').read_text())
-            self.assertEqual(hooks['hooks']['PreToolUse'], installer.hook_configs()['grok'][2])
+            pre = hooks['hooks']['PreToolUse']
+            self.assertEqual(len(pre), 1)
+            self.assertEqual(pre[0]['matcher'], 'Bash')
+            self.assertTrue(pre[0]['hooks'][0]['command'].endswith('.agent-kit/hooks/guard.py grok'))
             self.assertTrue((root / installer.HOOK_SCRIPT).exists())
             state = json.loads((root / '.agent-kit/install-state.json').read_text())
             self.assertEqual(state['hooks'], {'agents': ['grok'], 'script': installer.HOOK_SCRIPT.as_posix()})
@@ -55,6 +59,7 @@ class GrokTests(unittest.TestCase):
             after = [(root / p).read_text() for p in ('.grok/config.toml', '.grok/hooks/agent-kit.json')]
             self.assertEqual(after, before)
 
+    @unittest.skipIf(sys.version_info < (3, 11), 'merging existing TOML needs tomllib (3.11+)')
     def test_existing_config_keeps_comments_and_conflicts_raise(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -63,9 +68,16 @@ class GrokTests(unittest.TestCase):
             path.write_text('# mine\n[permission]\nallow = ["Bash(git *)"]\n')
             self.assertEqual(self.invoke(root, 'core,context7', '--apply'), 0)
             self.assertTrue(path.read_text().startswith('# mine\n[permission]'))
-            path.write_text('[mcp_servers.context7]\ncommand = "npx"\n')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '.grok').mkdir()
+            path = root / '.grok/config.toml'
+            conflict = '[mcp_servers.context7]\ncommand = "npx"\n'
+            path.write_text(conflict)
             with self.assertRaisesRegex(ValueError, 'Conflicting Context7'):
                 self.invoke(root, 'core,context7', '--apply')
+            self.assertEqual(path.read_text(), conflict)
+            self.assertFalse((root / 'AGENTS.md').exists())
 
     def run_guard(self, payload):
         return subprocess.run([sys.executable, str(GUARD), 'grok'], input=json.dumps(payload),
@@ -75,14 +87,21 @@ class GrokTests(unittest.TestCase):
         result = self.run_guard({'toolName': 'run_terminal_command', 'toolInput': {'command': 'git push'},
                                  'permissionMode': 'default'})
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(json.loads(result.stdout)['decision'], 'ask')
-        bypass = self.run_guard({'toolInput': {'command': 'git push'}, 'permissionMode': 'bypassPermissions'})
-        self.assertEqual(bypass.returncode, 2)
+        out = json.loads(result.stdout)
+        self.assertEqual(out['decision'], 'ask')
+        self.assertTrue(out.get('reason'))
+        for mode in ('bypassPermissions', 'dontAsk'):
+            bypass = self.run_guard({'toolInput': {'command': 'git push'}, 'permissionMode': mode})
+            self.assertEqual((bypass.returncode, bypass.stdout), (2, ''))
+            self.assertIn('needs approval', bypass.stderr)
         plain = self.run_guard({'toolInput': {'command': 'npm test'}, 'permissionMode': 'default'})
-        self.assertEqual((plain.returncode, plain.stdout), (0, ''))
+        self.assertEqual((plain.returncode, plain.stdout, plain.stderr), (0, '', ''))
+        non_shell = self.run_guard({'toolName': 'read_file', 'toolInput': {'path': 'a.py'}})
+        self.assertEqual((non_shell.returncode, non_shell.stdout, non_shell.stderr), (0, '', ''))
 
     def test_grok_host_commands(self):
         self.assertIsNotNone(guard.classify('grok mcp add x https://x'))
+        self.assertIsNotNone(guard.classify('grok plugin install x'))
         self.assertIsNone(guard.classify('grok mcp list'))
         self.assertIsNone(guard.classify('grok inspect'))
 

@@ -4,6 +4,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -165,7 +166,7 @@ def extract_final(agent, stdout):
                 res = o.get("result") if isinstance(o, dict) and o.get("event") == "result" else None
                 if isinstance(res, dict) and isinstance(res.get("response"), str):
                     found = res["response"]
-        else:
+        elif agent == "gemini":
             i = stdout.find("{")
             if i >= 0:
                 obj = json.JSONDecoder().raw_decode(stdout[i:])[0]
@@ -200,22 +201,33 @@ def rmtree(p):
     shutil.rmtree(p, onerror=_rm_readonly)
 
 
+def _is_finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def extract_stats(agent, stdout, duration_s, code):
     """Collect wall-clock duration, exit code, and any usage/cost fields emitted by the CLI."""
     stats = {"duration_s": round(duration_s, 3), "exit_code": code}
+    codex_usage = {}
     for o in _json_lines(stdout):
         if not isinstance(o, dict):
             continue
         if agent == "claude" and o.get("type") == "result":
-            if isinstance(o.get("total_cost_usd"), (int, float)):
+            if _is_finite_number(o.get("total_cost_usd")):
                 stats["cost_usd"] = o["total_cost_usd"]
             if isinstance(o.get("usage"), dict):
                 stats["usage"] = o["usage"]
         elif agent == "codex" and o.get("type") == "turn.completed" and isinstance(o.get("usage"), dict):
-            stats["usage"] = o["usage"]
+            for k, v in o["usage"].items():
+                if _is_finite_number(v) and _is_finite_number(codex_usage.get(k, 0)):
+                    codex_usage[k] = codex_usage.get(k, 0) + v
+                elif k not in codex_usage:
+                    codex_usage[k] = v
         elif agent == "antigravity" and o.get("event") == "result" and isinstance(o.get("result"), dict):
             if isinstance(o["result"].get("stats"), dict):
                 stats["usage"] = o["result"]["stats"]
+    if codex_usage:
+        stats["usage"] = codex_usage
     return stats
 
 

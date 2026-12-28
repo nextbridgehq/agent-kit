@@ -131,7 +131,8 @@ def select_agents(root, requested):
 def run(command, cwd=None, capture=False):
     print('RUN:', subprocess.list2cmdline([str(x) for x in command]), flush=True)
     result = subprocess.run([str(x) for x in command], cwd=cwd, check=True,
-                            text=True, stdout=subprocess.PIPE if capture else None)
+                            text=True, encoding='utf-8', errors='replace',
+                            stdout=subprocess.PIPE if capture else None)
     return result.stdout.strip() if capture else None
 
 
@@ -300,6 +301,8 @@ def load_json(text, path):
 def opencode_config(root):
     """OpenCode reads opencode.json or opencode.jsonc at the project root; merge into the one in use."""
     jsonc = root / 'opencode.jsonc'
+    if is_link(jsonc):
+        raise ValueError(f'Refusing linked destination: {jsonc}')
     use_jsonc = jsonc.exists() and not (root / 'opencode.json').exists()
     return guarded(root, jsonc if use_jsonc else root / 'opencode.json')
 
@@ -357,15 +360,20 @@ def context7_plan(root, agents, core_writes):
     return plans
 
 
-def hook_python():
-    if os.name == 'nt':
-        return 'python' if shutil.which('python') or not shutil.which('py') else 'py'
+def hook_python(windows=None):
+    is_nt = (os.name == 'nt') if windows is None else windows
+    if is_nt:
+        candidate = shutil.which('python')
+        if candidate and 'windowsapps' not in candidate.lower():
+            return 'python'
+        return 'py' if shutil.which('py') else 'python'
     return 'python3'
 
 
 def hook_configs():
     """Per agent: (config file, event, hook groups) that run the guard on shell tool calls."""
-    python = hook_python()  # Codex alone has a Windows override
+    python = hook_python()
+    win_python = hook_python(windows=True) if os.name == 'nt' else 'python'
     script = HOOK_SCRIPT.as_posix()
     claude = [{'matcher': tool, 'hooks': [{
         'type': 'command', 'shell': shell, 'command': f'{python} "{root}/{script}" claude',
@@ -379,11 +387,58 @@ def hook_configs():
             'timeout': 10000}]}]),
         'codex': ('.codex/hooks.json', 'PreToolUse', [{'matcher': '^Bash$', 'hooks': [{
             'type': 'command', 'command': f'python3 {script} codex',
-            'commandWindows': f'{python} {script} codex', 'timeout': 30}]}]),
+            'commandWindows': f'{win_python} {script} codex', 'timeout': 30}]}]),
         # Own file under .grok/hooks/, so the user's hook files are never rewritten.
         'grok': ('.grok/hooks/agent-kit.json', 'PreToolUse', [{'matcher': 'Bash', 'hooks': [{
             'type': 'command', 'command': f'{python} {script} grok', 'timeout': 30}]}]),
     }
+
+
+def _opencode_pattern_matches(pattern, command):
+    """True when an OpenCode shell rule pattern (trailing ` *` wildcard) covers command."""
+    if not isinstance(pattern, str):
+        return False
+    import fnmatch
+    if pattern.endswith(' *'):
+        prefix = pattern[:-2]
+        return command == prefix or command.startswith(prefix + ' ') or fnmatch.fnmatchcase(command, pattern)
+    return fnmatch.fnmatchcase(command, pattern)
+
+
+def _is_guard_command(command):
+    return isinstance(command, str) and HOOK_SCRIPT.as_posix() in command
+
+
+def _is_kiro_guard_entry(entry):
+    if not isinstance(entry, dict):
+        return False
+    action = entry.get('action')
+    return isinstance(action, dict) and _is_guard_command(action.get('command'))
+
+
+def _is_previous_kiro_guard_entry(entry):
+    script = HOOK_SCRIPT.as_posix()
+    valid_cmds = {f'{py} {script} kiro' for py in ('python', 'python3', 'py')}
+    return (isinstance(entry, dict)
+            and entry.get('name') == 'agent-kit-guard'
+            and entry.get('trigger') == 'PreToolUse'
+            and entry.get('matcher') == '^(?:bash|execute_bash|shell)$'
+            and isinstance(entry.get('action'), dict)
+            and entry['action'].get('type') == 'command'
+            and entry['action'].get('command') in valid_cmds
+            and set(entry['action'].keys()) == {'type', 'command'}
+            and set(entry.keys()) == {'name', 'trigger', 'matcher', 'action'})
+
+
+def _is_guard_group(group):
+    if not isinstance(group, dict):
+        return False
+    items = group.get('hooks')
+    if not isinstance(items, list):
+        return False
+    return any(isinstance(h, dict) and (_is_guard_command(h.get('command'))
+                                        or _is_guard_command(h.get('commandWindows')))
+               for h in items)
 
 
 def kiro_hook_entries():
@@ -408,12 +463,37 @@ def hooks_plan(root, agents, staged, recorded, keep):
     writes = []
     if 'opencode' in agents:
         path = opencode_config(root)
+        shadow = root / '.opencode/opencode.json'
+        if shadow.exists():
+            print(f'WARNING: {shadow} exists and overrides rules in {path} (OpenCode loads it last).',
+                  file=sys.stderr)
         data = load_json(staged_text(staged, path, OPENCODE_NEW), path)
         rules = data.setdefault('permissions', []) if isinstance(data, dict) else None
         if not isinstance(rules, list):
             raise ValueError(f'Expected JSON object with a permissions list: {path}')
         # Appended last because OpenCode applies the last matching rule.
-        missing = [rule for rule in opencode_rules() if rule not in rules]
+        kit_rules = opencode_rules()
+        missing = []
+        for rule in kit_rules:
+            if rule in rules:
+                idx = rules.index(rule)
+                cmd = rule['resource'][:-2]
+                later_allow = [r for r in rules[idx + 1:] if isinstance(r, dict)
+                               and r.get('action') == 'shell' and r.get('effect') == 'allow'
+                               and _opencode_pattern_matches(r.get('resource'), cmd)]
+                if later_allow:
+                    print(f'WARNING: {path} has an allow rule after {rule["resource"]!r}; '
+                          'OpenCode applies the last matching rule.', file=sys.stderr)
+                continue
+            cmd = rule['resource'][:-2]
+            denied = any(isinstance(r, dict) and r.get('action') == 'shell'
+                         and r.get('effect') == 'deny'
+                         and _opencode_pattern_matches(r.get('resource'), cmd)
+                         for r in rules)
+            if denied:
+                # Never downgrade an existing deny rule to ask.
+                continue
+            missing.append(rule)
         if missing:
             rules.extend(missing)
             writes.append((path, json.dumps(data, indent=2) + '\n'))
@@ -426,10 +506,9 @@ def hooks_plan(root, agents, staged, recorded, keep):
         if not isinstance(entries, list):
             raise ValueError(f'Expected JSON object with a hooks list: {path}')
         expected = kiro_hook_entries()
-        ours = [entry for entry in entries if HOOK_SCRIPT.as_posix() in json.dumps(entry)]
+        ours = [entry for entry in entries if _is_kiro_guard_entry(entry)]
         if ours:
-            previous = {**expected[0], 'matcher': '^(?:bash|execute_bash|shell)$'}
-            if ours == [previous]:
+            if len(ours) == 1 and _is_previous_kiro_guard_entry(ours[0]):
                 entries[entries.index(ours[0])] = expected[0]
                 writes.append((path, json.dumps(data, indent=2) + '\n'))
             elif ours != expected:
@@ -457,12 +536,12 @@ def hooks_plan(root, agents, staged, recorded, keep):
         if agent not in agents:
             continue
         path = guarded(root, root / relative)
-        data = json.loads(staged_text(staged, path))
+        data = load_json(staged_text(staged, path), path)
         hooks = data.setdefault('hooks', {}) if isinstance(data, dict) else None
         entries = hooks.setdefault(event, []) if isinstance(hooks, dict) else None
         if not isinstance(entries, list):
             raise ValueError(f'Expected JSON object with a hooks.{event} list: {path}')
-        ours = [group for group in entries if HOOK_SCRIPT.as_posix() in json.dumps(group)]
+        ours = [group for group in entries if _is_guard_group(group)]
         if ours:
             if ours != groups:
                 print(f'KEEP: {path} (existing agent-kit guard entry differs from this kit; '
@@ -476,12 +555,17 @@ def hooks_plan(root, agents, staged, recorded, keep):
 def git_hooks_path(root):
     """Return core.hooksPath of the repository whose top level is root, or None when unset."""
     top = subprocess.run(['git', '-C', str(root), 'rev-parse', '--show-toplevel'],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, encoding='utf-8', errors='replace')
     if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root:
         raise ValueError(f'The attribution component needs a git repository at the project root: {root}')
     current = subprocess.run(['git', '-C', str(root), 'config', '--get', 'core.hooksPath'],
-                             capture_output=True, text=True)
-    return current.stdout.strip() if current.returncode == 0 else None
+                             capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if current.returncode == 0:
+        return current.stdout.strip()
+    if current.returncode == 1:
+        return None
+    raise ValueError(f'Failed to read core.hooksPath (git exit {current.returncode}): '
+                     f'{current.stderr.strip()}')
 
 
 def attribution_plan(root, recorded, keep):
@@ -751,11 +835,18 @@ def main(argv=None):
             if not hooks_dir.is_absolute():
                 hooks_dir = root / hooks_dir
             existing = sorted(p.name for p in hooks_dir.iterdir()
-                              if p.is_file() and not p.name.endswith('.sample')) if hooks_dir.is_dir() else []
+                              if not p.name.endswith('.sample')
+                              and (p.is_file() or p.is_symlink())) if hooks_dir.is_dir() else []
             if existing:
                 raise ValueError(f'.git/hooks already has active hook(s) ({", ".join(existing)}); '
                                  'setting core.hooksPath would disable them. Move them to '
                                  f'{HOOKS_PATH} or integrate the commit-msg logic by hand. No files were written.')
+        git_dir = Path(run(['git', '-C', str(root), 'rev-parse', '--git-dir'], capture=True))
+        common_dir = Path(run(['git', '-C', str(root), 'rev-parse', '--git-common-dir'], capture=True))
+        if (git_dir if git_dir.is_absolute() else root / git_dir).resolve() != (
+                common_dir if common_dir.is_absolute() else root / common_dir).resolve():
+            print('WARNING: running in a linked git worktree; setting core.hooksPath modifies '
+                  'the shared repository config for all worktrees.', file=sys.stderr)
     npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
     if 'trail-code' in components or ('context7' in components and args.context7_mode == 'cli'):
         if not npm or not shutil.which('node'):
@@ -785,10 +876,14 @@ def main(argv=None):
         if os.name != 'nt':
             os.chmod(dest, 0o755)  # git runs hooks only when executable
     if 'attribution' in components:
+        hook_target = guarded(root, root / GIT_HOOK)
+        if os.name != 'nt' and hook_target.is_file():
+            os.chmod(hook_target, 0o755)  # git runs hooks only when executable (even on reruns)
         run(['git', '-C', root, 'config', 'core.hooksPath', HOOKS_PATH])
         state['attribution'] = {'hooks_path': HOOKS_PATH, 'script': GIT_HOOK.as_posix()}
     if 'hooks' in components:
-        previous = state.get('hooks', {}).get('agents', []) if isinstance(state.get('hooks'), dict) else []
+        raw_previous = state.get('hooks', {}).get('agents', []) if isinstance(state.get('hooks'), dict) else []
+        previous = raw_previous if isinstance(raw_previous, list) else []
         hosted = [a for a in agents if a in hook_configs() or a in ('opencode', 'kiro')]
         if hosted:
             record = {'agents': list(dict.fromkeys([*previous, *hosted]))}
@@ -799,9 +894,14 @@ def main(argv=None):
         # Record kit files that match the template so a later kit version can upgrade them.
         templates = KIT / 'template'
         for source in templates.rglob('*'):
-            target = root / source.relative_to(templates)
-            if source.is_file() and target.is_file() and target.read_bytes() == source.read_bytes():
-                recorded[source.relative_to(templates).as_posix()] = digest(source)
+            relative = source.relative_to(templates)
+            if not source.is_file() or '__pycache__' in relative.parts:
+                continue
+            target = root / relative
+            if is_link(target):
+                continue
+            if target.is_file() and target.read_bytes() == source.read_bytes():
+                recorded[relative.as_posix()] = digest(source)
         state['core'] = {'templates': recorded}
         write_state(state_path, state)
     tools_dir = guarded(root, root / '.agent-kit/tools')
@@ -930,7 +1030,7 @@ def main(argv=None):
         installed = {name: state[name]['skills'] for name in PINS
                      if isinstance(state.get(name), dict) and state[name].get('skills')}
         if installed:
-            stream.write('\n## Installed skills (not approved until recorded in SKILLS.md)\n\n'
+            stream.write('\n## Installed skills (approved via --apply; record revisions in SKILLS.md)\n\n'
                          + ''.join(f'- {name}: {", ".join(skills)}\n' for name, skills in installed.items()))
         if 'context7' in components:
             stream.write('\nContext7: ' + args.context7_mode + '; endpoint check: '

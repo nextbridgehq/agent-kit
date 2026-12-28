@@ -47,7 +47,10 @@ class KiroTests(unittest.TestCase):
             self.assertEqual(mcp['mcpServers']['context7'], {'url': installer.CONTEXT7_URL})
             hooks = json.loads((root / '.kiro/hooks/agent-kit.json').read_text())
             self.assertEqual(hooks['version'], 'v1')
-            self.assertEqual(hooks['hooks'], installer.kiro_hook_entries())
+            self.assertEqual(len(hooks['hooks']), 1)
+            self.assertEqual(hooks['hooks'][0]['trigger'], 'PreToolUse')
+            self.assertEqual(hooks['hooks'][0]['matcher'], '.*')
+            self.assertTrue(hooks['hooks'][0]['action']['command'].endswith('.agent-kit/hooks/guard.py kiro'))
             self.assertTrue((root / installer.HOOK_SCRIPT).exists())
             state = json.loads((root / '.agent-kit/install-state.json').read_text())
             self.assertEqual(state['hooks'], {'agents': ['kiro'], 'script': installer.HOOK_SCRIPT.as_posix()})
@@ -71,10 +74,18 @@ class KiroTests(unittest.TestCase):
             self.assertIn('other', mcp['mcpServers'])
             self.assertEqual(mcp['mcpServers']['context7'], {'url': installer.CONTEXT7_URL})
             hooks = json.loads(hook_path.read_text())
-            self.assertEqual(hooks['hooks'], [user_hook] + installer.kiro_hook_entries())
-            mcp_path.write_text(json.dumps({'mcpServers': {'context7': {'command': 'npx'}}}), encoding='utf-8')
+            self.assertEqual(hooks['hooks'][0], user_hook)
+            self.assertEqual(hooks['hooks'][1]['matcher'], '.*')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '.kiro/settings').mkdir(parents=True)
+            mcp_path = root / '.kiro/settings/mcp.json'
+            conflict = json.dumps({'mcpServers': {'context7': {'command': 'npx'}}})
+            mcp_path.write_text(conflict, encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'Conflicting Context7'):
                 self.invoke(root, 'core,context7', '--apply')
+            self.assertEqual(mcp_path.read_text(), conflict)
+            self.assertFalse((root / 'AGENTS.md').exists())
 
     def test_invalid_hook_version_stops_before_write(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -92,11 +103,13 @@ class KiroTests(unittest.TestCase):
 
     def test_guard_reads_kiro_payload_and_blocks(self):
         blocked = self.run_guard({'hook_event_name': 'preToolUse', 'tool_name': 'execute_bash',
-                                  'tool_input': {'command': 'git push'}})
+                                  'tool_input': {'command': 'git push'}, 'permissionMode': 'default'})
         self.assertEqual((blocked.returncode, blocked.stdout), (2, ''))
         self.assertIn('needs approval', blocked.stderr)
         plain = self.run_guard({'tool_name': 'execute_bash', 'tool_input': {'command': 'pytest'}})
-        self.assertEqual((plain.returncode, plain.stdout), (0, ''))
+        self.assertEqual((plain.returncode, plain.stdout, plain.stderr), (0, '', ''))
+        non_shell = self.run_guard({'tool_name': 'fs_read', 'tool_input': {'path': 'a.py'}})
+        self.assertEqual((non_shell.returncode, non_shell.stdout, non_shell.stderr), (0, '', ''))
 
     def test_kiro_host_commands(self):
         self.assertIsNotNone(guard.classify('kiro mcp add x https://x'))

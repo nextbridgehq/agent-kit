@@ -25,7 +25,8 @@ For new projects, verify latest stable releases live before scaffolding. For exi
 |---|---|---|---|---|
 | Python | 3.11+ | N/A: standard library only | 2026-12-15 | none |
 
-- Context7 transport, local CLI path, and host discovery result: N/A: not used
+- Context7 transport and local CLI path: N/A: not used
+- Context7 availability per agent (agent, date, result; differs by host and session): N/A: not used
 - Documentation version gaps or unverified latest-release claims: None
 
 ## Commands

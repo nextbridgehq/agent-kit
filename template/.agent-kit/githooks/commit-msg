@@ -1,6 +1,39 @@
 #!/bin/sh
-# agent-kit attribution hook: drop AI co-author trailers from the commit message.
-# Git passes the message file as $1; rewrite it in place, keeping every other line.
+# agent-kit attribution hook: drop Co-Authored-By trailers from the commit message trailer block.
+# Git passes the message file as $1; rewrite it safely in place, preserving all other lines.
 msg="$1"
-tmp="$msg.agent-kit-tmp"
-awk 'tolower($0) !~ /^co-authored-by:/' "$msg" > "$tmp" && mv "$tmp" "$msg"
+tmp="$(mktemp "$msg.agent-kit-tmp.XXXXXX")" || exit 1
+trap 'rm -f "$tmp"' EXIT INT TERM
+awk '
+{
+    lines[NR] = $0
+}
+END {
+    # Locate end of message content before trailing blank and comment lines.
+    end = NR
+    while (end > 0 && (lines[end] ~ /^[ \t]*$/ || lines[end] ~ /^#/)) end--
+    # Find the last contiguous paragraph before end.
+    start = end
+    while (start > 1 && lines[start - 1] !~ /^[ \t]*$/) start--
+    # Treat that paragraph as a trailer block if every line is a header or folded continuation.
+    is_trailer = (start <= end)
+    for (i = start; i <= end; i++) {
+        if (lines[i] !~ /^[ \t]*[A-Za-z0-9-]+:/ && !(i > start && lines[i] ~ /^[ \t]+/)) {
+            is_trailer = 0
+            break
+        }
+    }
+    dropping = 0
+    for (i = 1; i <= NR; i++) {
+        if (is_trailer && i >= start && i <= end) {
+            if (lines[i] ~ /^[ \t]*[A-Za-z0-9-]+:/) {
+                low = tolower(lines[i])
+                sub(/^[ \t]+/, "", low)
+                dropping = (low ~ /^co-authored-by:/)
+            }
+            if (dropping) continue
+        }
+        print lines[i]
+    }
+}
+' "$msg" > "$tmp" && mv "$tmp" "$msg"

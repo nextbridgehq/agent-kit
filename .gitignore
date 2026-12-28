@@ -9,5 +9,5 @@ evals/results/*
 !evals/results/*.md
 launch/
 
-# graft's local graph cache — regenerable, not committed (run `graft build`).
+# Local Trail-Code/graft graph cache in this repo only — regenerable, not committed (run `trail init`).
 /graft/

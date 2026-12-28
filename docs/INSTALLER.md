@@ -34,7 +34,7 @@ python3 /path/to/portable-agent-kit/install.py --project /path/to/project --agen
 
 Quote paths containing spaces. Component choices are `core,superpowers,trail-code,graphify,context7,hooks,attribution`; select any comma-separated subset. The default is `core` only; every third-party component is opt-in.
 
-Superpowers copies only the recommended set from `.agent-kit/SKILLS.md` by default: systematic-debugging, verification-before-completion, brainstorming, writing-plans, executing-plans, test-driven-development and requesting-code-review. It leaves out `using-superpowers`, which requires a skill check before every reply and conflicts with the Lean route. Choose others with `--superpowers-skills name,name`, or `--superpowers-skills all` for the whole catalog. Unknown names stop before any skill is copied. Installed skills are listed in `.agent-kit/INSTALLED.md`; they are not approved until recorded in SKILLS.md.
+Superpowers copies only the recommended set from `.agent-kit/SKILLS.md` by default: systematic-debugging, verification-before-completion, brainstorming, writing-plans, executing-plans, test-driven-development and requesting-code-review. It leaves out `using-superpowers`, which requires a skill check before every reply and conflicts with the Lean route. Choose others with `--superpowers-skills name,name`, or `--superpowers-skills all` for the whole catalog. Unknown names stop before any skill is copied. Installed skills are listed in `.agent-kit/INSTALLED.md`. `--apply` approves installed skills (policy 1.2.0+); record them in `.agent-kit/SKILLS.md` to pin their revisions for the team.
 
 Node.js must be 20+. An odd-numbered (non-LTS) major version prints a warning, because npm may refuse it. See [Context7 setup](CONTEXT7.md) for MCP/CLI modes and verification. `--apply` authorizes the displayed local changes, downloads, and selected installations. npm/pip installation may execute upstream build/install code.
 
@@ -90,7 +90,7 @@ python install.py --project D:/Projects/my-project --components core,attribution
 python install.py --project D:/Projects/my-project --components core,attribution --apply
 ```
 
-It copies `.agent-kit/githooks/commit-msg` and sets `core.hooksPath` to `.agent-kit/githooks`. The hook removes `Co-Authored-By:` lines (any case) from each commit message and keeps every other line. If `core.hooksPath` already names another directory (for example husky), the run stops before writing anything; move the logic there by hand. A rerun changes nothing. Git's `--no-verify` skips the hook, so a team that needs a hard guarantee should also check pull requests in CI. The hook does not touch pull request text; `AGENTS.md` (policy 1.2.1) tells agents not to add these lines there either. Each clone must run the component once, because `core.hooksPath` is local git configuration.
+It copies `.agent-kit/githooks/commit-msg` and sets `core.hooksPath` to `.agent-kit/githooks`. The hook removes `Co-Authored-By:` trailers (any case, including folded continuation lines) from the commit message's trailer block and keeps other lines and body prose. On `--apply` (not during preview), if the project root is not a git repository root, if `core.hooksPath` already names another directory (for example husky), or if `.git/hooks` holds any active (non-`.sample`) hook that setting `core.hooksPath` would disable, the run stops before writing anything; move existing hooks or integrate the logic by hand. A rerun changes nothing (and re-applies executable mode on POSIX). Git's `--no-verify` skips the hook, so a team that needs a hard guarantee should also check pull requests in CI. The hook does not touch pull request text; `AGENTS.md` (policy 1.2.1) tells agents not to add these lines there either. Each clone must run the component once, because `core.hooksPath` is local git configuration.
 
 ## Approval hooks
 
@@ -113,7 +113,7 @@ python install.py --project D:/Projects/my-project --agents claude,gemini,codex 
 
 OpenCode 2 has no command hook that can veto a shell call, so it gets permission rules instead of the guard. They are appended after any existing rules, because OpenCode applies the last match. An `opencode.jsonc` with comments stops the run before any write; add the entries by hand.
 
-Merges follow the Context7 rules. Other settings and other hooks are kept; the guard entry is appended. A rerun changes nothing. An existing guard entry (one that runs `.agent-kit/hooks/guard.py`) is kept as is and reported as `KEEP` when it differs from this kit's, so a command edited for another OS survives reruns; review it after kit upgrades. A `hooks` value that is not an object, an event that is not a list, or malformed JSON stops the run before any file is written. `guard.py` upgrades like other kit files: unedited copies update, edited ones stop (or are kept with `--keep-existing`). `core` alone never installs the guard. Each host needs a trust step before its hook runs; INSTALLED.md lists them. See [Enforcement](ENFORCEMENT.md) for the rules and what they cannot catch.
+Merges follow the Context7 rules. Other settings and other hooks are kept; the guard entry is appended. A rerun changes nothing. An existing guard entry (one that runs `.agent-kit/hooks/guard.py`) is kept as is and reported as `KEEP` when it differs from this kit's, so a command edited for another OS survives reruns; the one exception is Kiro's exact previous default entry (`matcher: "^(?:bash|execute_bash|shell)$"`), which is automatically upgraded to `.*`. A `hooks` value that is not an object, an event that is not a list, or malformed JSON stops the run before any file is written. `guard.py` upgrades like other kit files: unedited copies update, edited ones stop (or are kept with `--keep-existing`). `core` alone never installs the guard. Each host needs a trust step before its hook runs; INSTALLED.md lists them. See [Enforcement](ENFORCEMENT.md) for the rules and what they cannot catch.
 
 ## Installed layout
 
@@ -127,13 +127,14 @@ Merges follow the Context7 rules. Other settings and other hooks are kept; the g
 .agent-kit/agents.json          Saved explicit agent selection
 .agent-kit/INSTALLED.md          Follow-up instructions
 .agent-kit/hooks/guard.py        Approval guard (hooks component only)
+.agent-kit/githooks/commit-msg   Commit attribution hook (attribution component only)
 ```
 
 The script adds `/.agent-kit/tools/` to `.gitignore`. Skill snapshots and vendor license/notice files are copied; full upstream assets stay in the vendor checkout. Third-party source and CLI release pins are listed in install.py. Source skill revisions and published CLI versions are pinned separately. Transitive dependencies are resolved by npm/pip; this is not a fully hash-locked supply-chain bundle.
 
 Commit `install-state.json` and `agents.json`. The `core.templates` hashes in the state file are what let a teammate's later run upgrade unedited kit files instead of stopping on every one. Stored error text has the project path replaced with `<project>` and the home folder with `~`. `INSTALLED.md` is rewritten on every run; commit it for an audit trail, or add it to `.gitignore`.
 
-No global PATH, user settings, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. The optional `hooks` component configures project hooks (below). Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
+No global PATH, user settings, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. The optional `hooks` component configures project hooks (above). The optional `attribution` component installs the `commit-msg` hook and sets local `core.hooksPath` (above). Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
 
 ## Use local tools
 

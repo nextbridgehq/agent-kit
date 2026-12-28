@@ -45,7 +45,11 @@ class OpenCodeTests(unittest.TestCase):
             self.assertEqual(config['$schema'], 'https://opencode.ai/config.json')
             self.assertEqual(config['mcp']['servers']['context7'],
                              {'type': 'remote', 'url': installer.CONTEXT7_URL})
-            self.assertEqual(config['permissions'], installer.opencode_rules())
+            self.assertTrue(config['permissions'])
+            for rule in config['permissions']:
+                self.assertEqual(rule['action'], 'shell')
+                self.assertEqual(rule['effect'], 'ask')
+                self.assertTrue(rule['resource'].endswith(' *'))
             self.assertFalse((root / installer.HOOK_SCRIPT).exists())  # no guard: OpenCode cannot run it
             state = json.loads((root / '.agent-kit/install-state.json').read_text())
             self.assertEqual(state['hooks'], {'agents': ['opencode']})
@@ -64,7 +68,28 @@ class OpenCodeTests(unittest.TestCase):
             config = json.loads((root / 'opencode.jsonc').read_text())
             self.assertEqual(config['model'], 'x/y')
             # OpenCode applies the last matching rule, so the kit's asks must follow the user's allow.
-            self.assertEqual(config['permissions'], user['permissions'] + installer.opencode_rules())
+            self.assertEqual(config['permissions'][0], user['permissions'][0])
+            self.assertEqual(len(config['permissions']), 1 + len(installer.OPENCODE_ASK))
+            for rule in config['permissions'][1:]:
+                self.assertEqual((rule['action'], rule['effect']), ('shell', 'ask'))
+
+    def test_deny_rule_is_not_downgraded_and_later_allow_warns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            deny = {'action': 'shell', 'resource': 'git push *', 'effect': 'deny'}
+            (root / 'opencode.json').write_text(json.dumps({'permissions': [deny]}), encoding='utf-8')
+            self.assertEqual(self.invoke(root, 'hooks', '--apply'), 0)
+            perms = json.loads((root / 'opencode.json').read_text())['permissions']
+            self.assertIn(deny, perms)
+            self.assertNotIn({'action': 'shell', 'resource': 'git push *', 'effect': 'ask'}, perms)
+            perms.append({'action': 'shell', 'resource': 'git *', 'effect': 'allow'})
+            (root / 'opencode.json').write_text(json.dumps({'permissions': perms}), encoding='utf-8')
+            import io as _io
+            from contextlib import redirect_stderr
+            err = _io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(self.invoke(root, 'hooks', '--apply'), 0)
+            self.assertIn('allow rule after', err.getvalue())
 
     def test_jsonc_with_comments_or_conflicts_stops_before_writing(self):
         cases = ['{\n  // team settings\n  "model": "x/y"\n}\n',
@@ -84,6 +109,8 @@ class OpenCodeTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNotNone(guard.classify(command + ' x'))
         self.assertIsNotNone(guard.classify('opencode mcp add context7'))
+        self.assertIsNotNone(guard.classify('opencode plugin install x'))
+        self.assertIsNotNone(guard.classify('opencode upgrade'))
         self.assertIsNone(guard.classify('opencode mcp list'))
 
 

@@ -32,7 +32,7 @@ Add `context7` whenever you intend to configure/recheck it; omitting it preserve
 | Grok Build | .grok/config.toml | mcp_servers.context7.url |
 | Kiro | .kiro/settings/mcp.json | mcpServers.context7.url |
 
-JSON merges preserve unrelated settings and servers (formatting may change). Codex TOML retains existing text/comments and adds one table; merging an existing TOML file requires Python 3.11+ for the standard-library parser. New Codex configuration can be created with Python 3.10. Malformed or conflicting configurations stop before project writes. `--keep-existing` does not bypass an MCP server conflict.
+JSON merges preserve unrelated settings and servers (formatting may change). Codex and Grok Build TOML retains existing text/comments and adds one table; merging an existing TOML file requires Python 3.11+ for the standard-library parser. New Codex or Grok Build configuration can be created with Python 3.10. Malformed or conflicting configurations stop before project writes. `--keep-existing` does not bypass an MCP server conflict.
 
 Existing matching endpoints with extra authentication fields are preserved. The installer never prints config contents or creates API-key values. It does not change global configuration, trust settings, or approval controls. Host-level configuration/plugins can still override or duplicate a project server; inspect host status.
 
@@ -65,5 +65,8 @@ Policy 1.1.0 added these dependency/documentation rules; 1.2.0 records Context7 
 - [Claude MCP](https://code.claude.com/docs/en/mcp)
 - [Gemini MCP](https://geminicli.com/docs/tools/mcp-server/)
 - [Antigravity MCP](https://antigravity.google/docs/mcp)
+- [OpenCode MCP](https://opencode.ai/docs/mcp-servers)
+- [Grok Build](https://github.com/xai-org/grok-build/tree/main/crates/codegen/xai-grok-pager/docs/user-guide)
+- [Kiro docs](https://kiro.dev/docs/)
 
 Checked 2026-10-01. Verify installed host versions and project trust requirements before assuming configuration is active.

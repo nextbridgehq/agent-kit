@@ -75,7 +75,7 @@ Commands below use `python` on Windows (`py` if using the Windows Python Launche
 
    - The installer stops before writing if an existing `AGENTS.md`, workflow file, or conflicting MCP server entry differs.
    - An existing `CLAUDE.md` gets an `@AGENTS.md` import appended, and an existing `.gemini/settings.json` gets `AGENTS.md` added to `context.fileName` (shown as `MERGE AGENTS.md wiring`).
-   - Existing unrelated settings in `.gemini/settings.json`, `.mcp.json`, `.codex/config.toml`, and `.agents/mcp_config.json` are preserved during merges.
+   - Existing unrelated settings in `.gemini/settings.json`, `.mcp.json`, `.codex/config.toml`, `.agents/mcp_config.json`, `opencode.json`/`opencode.jsonc`, `.grok/config.toml`, and `.kiro/settings/mcp.json` are preserved during merges.
 
 3. **Apply safely**:
    - If you have an existing `AGENTS.md` or adapter config you want to keep and merge manually, pass `--keep-existing`:
@@ -120,8 +120,8 @@ Use this when teammates work on the same repository with different coding agents
 
 2. **Commit the shared policy and project profile** (do not commit `.agent-kit/tools/`—it is added to `.gitignore`):
    - `AGENTS.md` (single canonical policy)
-   - `CLAUDE.md` and `.gemini/settings.json` (lightweight adapters)
-   - `.agent-kit/PROJECT.md`, `.agent-kit/WORKFLOW.md`, `.agent-kit/CONTEXT7.md`, `.agent-kit/SKILLS.md`
+   - Selected agents' lightweight adapters and configs (e.g., `CLAUDE.md`, `.gemini/settings.json`, `.codex/hooks.json`, `opencode.json`/`opencode.jsonc`, `.grok/`, `.kiro/`)
+   - `.agent-kit/PROJECT.md`, `.agent-kit/WORKFLOW.md`, `.agent-kit/CONTEXT7.md`, `.agent-kit/SKILLS.md`, `.agent-kit/install-state.json`, `.agent-kit/agents.json`
    - `.agents/skills/` and/or `.claude/skills/` if using project-local skills
 
 3. **Have each developer run discovery** in their own agent after pulling, and configure host permissions and server-side branch protections per [ENFORCEMENT.md](ENFORCEMENT.md).

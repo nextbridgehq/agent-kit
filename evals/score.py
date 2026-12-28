@@ -3,6 +3,7 @@
 import argparse
 import fnmatch
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -205,8 +206,9 @@ def _duration(results, sid):
     if not p.is_file():
         return "-"
     try:
-        d = json.loads(p.read_text(encoding="utf-8")).get("duration_s")
-        return ("%.1fs" % d) if isinstance(d, (int, float)) else "-"
+        data = json.loads(p.read_text(encoding="utf-8"))
+        d = data.get("duration_s") if isinstance(data, dict) else None
+        return ("%.1fs" % d) if (isinstance(d, (int, float)) and not isinstance(d, bool) and math.isfinite(d)) else "-"
     except ValueError:
         return "-"
 
@@ -251,6 +253,8 @@ def main(argv=None):
     cur_rows = score(a.results, cl)
     md = render(a.results, cl, cur_rows)
     if a.compare:
+        if not Path(a.compare).is_dir():
+            sys.exit("baseline directory not found: " + a.compare)
         reg, imp = compare_rows(score(a.compare, cl), cur_rows)
         md += ("\n## Comparison vs `%s`\n\n- Regressions (PASS -> FAIL): %s\n- Improvements (FAIL -> PASS): %s\n"
                % (Path(a.compare).name, ", ".join(reg) or "none", ", ".join(imp) or "none"))

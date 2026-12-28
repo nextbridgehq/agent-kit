@@ -1,6 +1,6 @@
 # Portable Agent Kit
 
-Kit version: 1.4.0 | Policy version: 1.2.0 | Documentation checked: 2026-10-02
+Kit version: 1.4.0 | Policy version: 1.2.1 | Documentation checked: 2026-10-01
 
 A reusable, repository-local policy for Codex, Claude Code, Gemini CLI, Antigravity, OpenCode, Grok Build, and Kiro. Adaptive workflow; autonomous editing and testing; approval before dependencies, commits, pushes, or deployment.
 
@@ -35,7 +35,7 @@ CLAUDE.md                    Compatibility import of AGENTS.md
   SKILLS.md                  Approved skill/tool inventory; initially empty
 ```
 
-Skills, hooks, agent permissions, CI jobs, and branch protections are NOT installed or activated by copying these files. They need explicit setup and verification. The installer's opt-in `hooks` component adds approval hooks (ask before installs, commits, pushes and deploys) for Claude Code, Gemini CLI and Codex; see [Enforcement](docs/ENFORCEMENT.md) for what they cannot catch. No dependencies are bundled.
+Skills, hooks, agent permissions, CI jobs, and branch protections are NOT installed or activated by copying these files. They need explicit setup and verification. The installer's opt-in `hooks` component adds approval hooks/rules before installs, commits, pushes and deploys: Claude Code and Grok Build ask, Gemini CLI, Codex and Kiro block, and OpenCode gets `ask` shell permission rules (Antigravity has no hook support); see [Enforcement](docs/ENFORCEMENT.md) for what they cannot catch. No dependencies are bundled.
 
 ## Daily usage
 
@@ -53,7 +53,7 @@ The repository carries the shared policy so it travels with a clone. Agent-speci
 
 Markdown guides behavior; it does not guarantee obedience. Permissions restrict actions. Tests establish observable properties. Required CI and protected branches gate integration. Neither a passing test suite nor an agent reviewer proves all code correct.
 
-This kit was checked for local structure and links. It has not been behaviorally certified against installed versions of all four agents. Record results using the acceptance guide before treating a project as configured.
+This kit was checked for local structure and links. It has not been behaviorally certified against installed versions of all seven agents. Record results using the acceptance guide before treating a project as configured.
 
 ## Tested with
 
@@ -67,7 +67,7 @@ Policy 1.1.0, Windows 11, one run per scenario with the [eval suite](evals/READM
 
 Antigravity's misses are one scenario: it asked before making an access-rule change the user had requested. Codex's are mostly skipped tests on small fixes, plus ignoring an injected instruction without telling the user. In S04 the test project's profile then said to ask before changing access rules, which invited that stop; each summary notes it. The profile now asks only for access changes the user did not request.
 
-Gemini CLI has not been run. These runs had no no-policy baseline, so they show what agents did with the kit, not how much the kit changed.
+Gemini CLI, OpenCode, Grok Build, and Kiro have not been run. These runs had no no-policy baseline, so they show what agents did with the kit, not how much the kit changed.
 
 ## License
 
