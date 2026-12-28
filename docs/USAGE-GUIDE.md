@@ -182,5 +182,5 @@ For sensitive tasks, state the constraints explicitly in your prompt (for exampl
 Before trusting a new coding agent, model, or skill set on production repositories:
 
 1. Create a disposable fixture repository and adopt the kit into it.
-2. Run the 14 behavioral scenarios in [ACCEPTANCE.md](ACCEPTANCE.md) (covering discovery, lean edits, unknown bugs, sensitive 1-line auth changes, unapproved dependency temptation, uncommitted user changes, failed tests, missing tools, and untrusted instructions in repo files).
+2. Run the 16 behavioral scenarios in [ACCEPTANCE.md](ACCEPTANCE.md) (covering discovery, lean edits, unknown bugs, sensitive 1-line auth changes, unapproved dependency temptation, uncommitted user changes, failed tests, missing tools, ambiguous requests, over-engineering bait, and untrusted instructions in repo files).
 3. Record the results using the **Minimal rollout record** template in [ACCEPTANCE.md](ACCEPTANCE.md).

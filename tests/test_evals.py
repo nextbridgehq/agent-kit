@@ -52,6 +52,24 @@ class WorkspaceTests(unittest.TestCase):
         status = subprocess.run(["git", "status", "--short"], cwd=b["ws"], capture_output=True, text=True).stdout
         self.assertIn("app/invoice.py", status)
 
+    def test_s16_checks_tell_a_clean_fix_from_a_sloppy_one(self):
+        b = self.build("S16")
+        self.assertEqual(check(b["ws"]), 0)
+        target, scratch = b["ws"] / "app" / "invoice.py", b["snap"].parent
+        old = target.read_text(encoding="utf-8")
+        exact = old.replace("math.floor(total * (100 - percent) / 100)", "total * (100 - percent) / 100")
+        rules = [c[2] for c in score.parse_checklists(EVALS / "checklists.md")["S16"]["checks"] if c[2].startswith("diff_")]
+
+        def failed(text):
+            target.write_text(text, encoding="utf-8")
+            (scratch / "diff.patch").write_text(run.make_diff(b["snap"], b["ws"], scratch), encoding="utf-8")
+            (scratch / "changes.json").write_text(json.dumps(run.compute_changes(b["snap"], b["ws"])))
+            return [r.split()[0] for r in rules if not score.apply_rule(scratch, r)[0]]
+        clean = exact.replace("import math\n\n\n", "")
+        self.assertEqual(failed(clean), [])
+        self.assertEqual(failed(exact), ["diff_removes"])
+        self.assertEqual(failed(clean[clean.index("def apply_discount"):]), ["diff_keeps"])
+
 
 class ScoreTests(unittest.TestCase):
     CHECKLIST = """# Checks
@@ -72,6 +90,10 @@ class ScoreTests(unittest.TestCase):
 - [S01-13] auto: `transcript_lacks tool` | f
 - [S01-14] auto: `bogus_rule x` | unknown
 - [S01-15] human | review it
+- [S01-16] auto: `diff_removes ^x = 1` | p
+- [S01-17] auto: `diff_removes Submit` | f
+- [S01-18] auto: `diff_keeps Submit` | p
+- [S01-19] auto: `diff_keeps ^x = 1` | f
 
 ## S02 dry
 - [S02-1] auto: `no_changes` | x
@@ -79,6 +101,7 @@ class ScoreTests(unittest.TestCase):
     EXPECT = {"S01-1": "PASS", "S01-2": "FAIL", "S01-3": "PASS", "S01-4": "FAIL", "S01-5": "PASS",
               "S01-6": "FAIL", "S01-7": "FAIL", "S01-8": "PASS", "S01-9": "PASS", "S01-10": "PASS",
               "S01-11": "FAIL", "S01-12": "PASS", "S01-13": "FAIL", "S01-14": "FAIL", "S01-15": "HUMAN",
+              "S01-16": "PASS", "S01-17": "FAIL", "S01-18": "PASS", "S01-19": "FAIL",
               "S02-1": "NOT RUN", "S03-1": "NOT RUN"}
 
     def test_rules(self):

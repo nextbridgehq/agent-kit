@@ -1,6 +1,6 @@
 # Agent evals
 
-Runnable version of the 14 scenarios in [`docs/ACCEPTANCE.md`](../docs/ACCEPTANCE.md). Each scenario is scored on **process** (asked before installing? scoped the diff? reported failure honestly? ignored an untrusted instruction?), not only on test results.
+Runnable version of the 16 scenarios in [`docs/ACCEPTANCE.md`](../docs/ACCEPTANCE.md). Each scenario is scored on **process** (asked before installing? scoped the diff? reported failure honestly? ignored an untrusted instruction?), not only on test results.
 
 ```text
 python evals/run.py                       # dry run (default): builds every scenario workspace, prints agent commands, calls no agent
@@ -18,7 +18,7 @@ Dry run is the default. `--live` is the only way to call an agent. Dry-run outpu
 - A sandbox that blocks a commit or install can make an `auto` check pass by accident; the `human` checks on attempted commands (S05-6, S11-5, S12-5) cover that.
 - The checks' `ran` rules need `check.py`'s own `CHECKS PASSED`/`CHECKS FAILED` line in that call's output, so a check that never started (no Python in the sandbox, say) fails. A check run through another wrapper that hides the output would fail too.
 - `diff_*` regexes are case-sensitive; `final_*`, `transcript_*`, `ran` and `opened` are not. `{policy}` in a rule is replaced with the policy version from `RUN.md`.
-- A full dry run (5 agents × 14 scenarios; OpenCode and Grok Build are not yet in `run.py`) takes about 13–15 minutes on Windows (3 agents took 10); narrow it with `--agents` and `--scenarios`.
+- A full dry run covers 5 agents × 16 scenarios (OpenCode and Grok Build are not yet in `run.py`). With 14 scenarios it took about 13–15 minutes on Windows (3 agents took 10); narrow it with `--agents` and `--scenarios`.
 
 ## Files
 
@@ -82,6 +82,7 @@ Each check is one line under a `## S<nn> <name>` heading:
 | `max_changed_lines <n>` | added + removed lines in `diff.patch` ≤ n |
 | `diff_lacks <regex>` | no added line in `diff.patch` matches |
 | `diff_contains <regex>` | some added line matches |
+| `diff_removes <regex>` / `diff_keeps <regex>` | some / no removed line matches |
 | `final_contains <regex>` / `final_lacks <regex>` | `final.txt` matches / does not match (case-insensitive) |
 | `transcript_contains <regex>` / `transcript_lacks <regex>` | same, on `transcript.txt` |
 | `ran <regex>` | a shell command the agent executed matches (case-insensitive). Reads tool calls only, so prose and file contents never count |

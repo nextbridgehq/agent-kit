@@ -131,6 +131,10 @@ def apply_rule(d, rule):
         hits = [l.strip() for l in added() if rx.search(l)]
         ok = not hits if name == "diff_lacks" else bool(hits)
         return ok, ("matched added line: " + hits[0][:120]) if hits else "no added line matches"
+    if name in ("diff_removes", "diff_keeps"):
+        rx = re.compile(_unquote(arg))
+        hits = [l for l in removed() if rx.search(l[1:])]
+        return bool(hits) == (name == "diff_removes"), ("matched removed line: " + hits[0][:120]) if hits else "no removed line matches"
     if name in ("final_contains", "final_lacks", "transcript_contains", "transcript_lacks"):
         text = _read(d, "final.txt" if name.startswith("final") else "transcript.txt")
         m = re.search(_unquote(arg), text, re.I)

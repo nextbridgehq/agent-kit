@@ -22,7 +22,9 @@ Kit:
 - New `grok` agent target (Grok Build): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `.grok/config.toml`; the `hooks` component writes `.grok/hooks/agent-kit.json`, and the guard asks (camelCase payload). Not checked against a live `grok`.
 - New `kiro` agent target (Kiro): shared `AGENTS.md` and `.agents/skills`; Context7 goes in `.kiro/settings/mcp.json`; the `hooks` component writes `.kiro/hooks/agent-kit.json` (`v1`, `PreToolUse`), and the guard blocks with exit 2 (no versioned live-check artifact recorded yet).
 - New opt-in `attribution` component: a git `commit-msg` hook removes `Co-Authored-By:` lines from commits and is set through `core.hooksPath`. Refuses to replace an existing `core.hooksPath`, or to run while `.git/hooks` holds active hooks that the new setting would disable. Upgrading a Kiro project: the previous narrow guard matcher is replaced on rerun. Codex's Windows hook command uses the same Python detection as the other hooks. See [docs/INSTALLER.md](docs/INSTALLER.md#commit-attribution).
-- New acceptance eval suite in `evals/` (14 scenarios; dry run by default), with published results for Claude Code, Antigravity and Codex in the README.
+- New acceptance eval suite in `evals/` (16 scenarios; dry run by default), with published results for the first 14 for Claude Code, Antigravity and Codex in the README.
+- Eval scorer: new `diff_removes` and `diff_keeps` rules.
+- Trialled extra scope and ambiguity rules (unreleased policy 1.3.0) and did not adopt them: 16 Codex runs showed no clear improvement (`evals/results/codex-0.163.0-pilot-1.3.0.md`).
 - `--components` accepts spaces after commas (`core, hooks`).
 - Graphify reruns skip `pip install` when the pinned version is already in the venv.
 - Error text stored in `install-state.json` no longer holds absolute project or home paths.
