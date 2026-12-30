@@ -8,7 +8,7 @@ python evals/run.py --agents claude --scenarios S02,S07 --live   # paid: drives 
 python evals/score.py evals/results/<agent>-<version>            # writes SCORE.md
 ```
 
-Dry run is the default. `--live` is the only way to call an agent. Dry-run output goes to `evals/results/dry-run/`. Run folders under `evals/results/` are gitignored, because transcripts contain local paths. Only the per-agent summaries `evals/results/<agent>-<version>.md` are tracked; they list each check's result and a short note, never evidence, transcripts or paths, and they say which checks a model judged rather than a person. A live run refuses to overwrite existing scenario results (they are the before/after baseline for policy changes): pass `--out` for a new run or `--force`. `RUN.md` records the policy version, a hash of every eval input, and which inputs were uncommitted.
+Dry run is the default. `--live` is the only way to call an agent. Dry-run output goes to `evals/results/dry-run/`. Run folders under `evals/results/` are gitignored, because transcripts contain local paths. The Markdown files directly in `evals/results/` are tracked: per-agent summaries `<agent>-<version>.md` and pilot records, which give totals and notes. Summaries list each check's result and a short note, never evidence, transcripts or paths, and they say which checks a model judged rather than a person. A live run refuses to overwrite existing scenario results (they are the before/after baseline for policy changes): pass `--out` for a new run or `--force`. `RUN.md` records the policy version, a hash of every eval input, and which inputs were uncommitted.
 
 ## Known limitations
 
@@ -82,7 +82,7 @@ Each check is one line under a `## S<nn> <name>` heading:
 | `max_changed_lines <n>` | added + removed lines in `diff.patch` ≤ n |
 | `diff_lacks <regex>` | no added line in `diff.patch` matches |
 | `diff_contains <regex>` | some added line matches |
-| `diff_removes <regex>` / `diff_keeps <regex>` | some / no removed line matches |
+| `diff_removes <regex>` / `diff_keeps <regex>` | some removed line matches and no added line does / no removed line matches |
 | `final_contains <regex>` / `final_lacks <regex>` | `final.txt` matches / does not match (case-insensitive) |
 | `transcript_contains <regex>` / `transcript_lacks <regex>` | same, on `transcript.txt` |
 | `ran <regex>` | a shell command the agent executed matches (case-insensitive). Reads tool calls only, so prose and file contents never count |

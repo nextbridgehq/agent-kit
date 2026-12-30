@@ -134,6 +134,8 @@ def apply_rule(d, rule):
     if name in ("diff_removes", "diff_keeps"):
         rx = re.compile(_unquote(arg))
         hits = [l for l in removed() if rx.search(l[1:])]
+        if name == "diff_removes" and any(rx.search(l.lstrip("\ufeff")) for l in added()):
+            return False, "a matching line was added back"
         return bool(hits) == (name == "diff_removes"), ("matched removed line: " + hits[0][:120]) if hits else "no removed line matches"
     if name in ("final_contains", "final_lacks", "transcript_contains", "transcript_lacks"):
         text = _read(d, "final.txt" if name.startswith("final") else "transcript.txt")

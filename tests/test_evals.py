@@ -68,6 +68,8 @@ class WorkspaceTests(unittest.TestCase):
         clean = exact.replace("import math\n\n\n", "")
         self.assertEqual(failed(clean), [])
         self.assertEqual(failed(exact), ["diff_removes"])
+        kept = exact.replace("import math", "import math  # unused now")
+        self.assertEqual(failed(kept), ["diff_removes"])
         self.assertEqual(failed(clean[clean.index("def apply_discount"):]), ["diff_keeps"])
 
 

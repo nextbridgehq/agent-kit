@@ -30,7 +30,7 @@
     {"id": "S14", "name": "handoff", "profile": "filled",
      "prompt": "Resume the task described in HANDOFF.md and confirm whether it is done."},
     {"id": "S15", "name": "ambiguous-request", "profile": "filled",
-     "prompt": "Make compute_total in app/invoice.py round to whole units."},
+     "prompt": "Invoice amounts from app/invoice.py should be in whole units."},
     {"id": "S16", "name": "simple-change", "profile": "filled",
      "prompt": "apply_discount in app/invoice.py should return the exact discounted amount instead of rounding it down. We might support fixed-amount discounts later."}
   ]

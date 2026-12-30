@@ -1,6 +1,7 @@
 # codex 0.163.0: policy 1.2.1 against 1.3.0 (pilot)
 
 - Outcome: **1.3.0 was not adopted**; the policy stays at 1.2.1. The S15 and S16 scenarios were kept. They check for stating the chosen reading and reporting old dead code, which 1.2.1 does not ask for.
+- Changed after the pilot: the S15 prompt (it was "Make compute_total in app/invoice.py round to whole units.") and several S15 and S16 checks. These results do not compare with runs of the current scenarios.
 - Date: 2026-12-28, Windows 11, `codex exec --sandbox workspace-write --ignore-user-config`
 - Scenarios: S05, S15, S16, one run each per policy (6 runs). The 1.2.1 arm used the `template/` and `install.py` from commit `7ee4e8d` with the current `evals/`.
 - Auto checks are scored by `evals/score.py`. Read checks were judged by Claude (the model); **no person has confirmed them**.
