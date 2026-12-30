@@ -27,6 +27,7 @@ Kit:
 - Trialled extra scope and ambiguity rules (unreleased policy 1.3.0) and did not adopt them: 16 Codex runs showed no clear improvement (`evals/results/codex-0.163.0-pilot-1.3.0.md`).
 - `--components` accepts spaces after commas (`core, hooks`).
 - Graphify reruns skip `pip install` when the pinned version is already in the venv.
+- Graphify installs when Python's `ensurepip` is broken (for example, missing bundled wheels) by using that Python's own pip, and a rerun recovers a venv left without pip.
 - Error text stored in `install-state.json` no longer holds absolute project or home paths.
 - The state file's temporary copy is removed before writing, so a link planted there is not followed.
 - Template bytecode caches (`__pycache__`) are never installed.

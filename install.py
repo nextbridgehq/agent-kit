@@ -965,14 +965,21 @@ def main(argv=None):
                 python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
                 cli = env / ('Scripts/graphify.exe' if os.name == 'nt' else 'bin/graphify')
                 if not python.exists():
-                    run([sys.executable, '-m', 'venv', env])
+                    run([sys.executable, '-m', 'venv', '--without-pip', env])
                 try:
                     installed = run([python, '-c', 'import importlib.metadata as m; '
                                      'print(m.version("graphifyy"))'], capture=True)
                 except subprocess.CalledProcessError:
                     installed = None
                 if installed != VERSIONS['graphify']:
-                    run([python, '-m', 'pip', 'install', f'graphifyy=={VERSIONS["graphify"]}'])
+                    pip = [python, '-m', 'pip']
+                    try:
+                        run([python, '-m', 'ensurepip', '--default-pip'])
+                    except subprocess.CalledProcessError:
+                        # Some Pythons lack ensurepip's bundled wheels; their own pip can fill the venv.
+                        print('ensurepip failed; using the pip of', sys.executable)
+                        pip = [sys.executable, '-m', 'pip', '--python', python]
+                    run([*pip, 'install', f'graphifyy=={VERSIONS["graphify"]}'])
                 run([cli, '--help'])
             skills = copy_skills(root, vendor, component, agents, only)
             previous = state.get(component, {})

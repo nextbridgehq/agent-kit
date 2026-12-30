@@ -219,6 +219,34 @@ class InstallerTests(unittest.TestCase):
                                     '--agents', 'codex', '--apply'])
                 self.assertEqual(sum('pip' in args for args in calls), pip_runs)
 
+    def test_graphify_uses_host_pip_when_ensurepip_fails(self):
+        spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        for leftover in (False, True):  # True: an earlier run died after creating python, before pip
+            with self.subTest(leftover=leftover), tempfile.TemporaryDirectory() as folder:
+                root, vendor = Path(folder) / 'project', Path(folder) / 'vendor'
+                make_graphify_vendor(vendor)
+                python = root / '.agent-kit/tools/graphify' / (
+                    'Scripts/python.exe' if installer.os.name == 'nt' else 'bin/python')
+                if leftover:
+                    python.parent.mkdir(parents=True)
+                    python.touch()
+                calls = []
+                def command(args, **kwargs):
+                    calls.append([str(arg) for arg in args])
+                    if '-c' in args or 'ensurepip' in args:
+                        raise subprocess.CalledProcessError(1, args)
+                with patch.object(installer.shutil, 'which', return_value='tool'), \
+                        patch.object(installer, 'checkout', return_value=vendor), \
+                        patch.object(installer, 'run', side_effect=command):
+                    installer.main(['--project', str(root), '--components', 'graphify',
+                                    '--agents', 'codex', '--apply'])
+                self.assertEqual(sum('venv' in args for args in calls), 0 if leftover else 1)
+                self.assertEqual([args for args in calls if 'install' in args],
+                                 [[sys.executable, '-m', 'pip', '--python', str(python), 'install',
+                                   f'graphifyy=={installer.VERSIONS["graphify"]}']])
+
     def test_graphify_missing_upstream_files_fail_before_copy(self):
         spec = importlib.util.spec_from_file_location('kit_install', SCRIPT)
         installer = importlib.util.module_from_spec(spec)
