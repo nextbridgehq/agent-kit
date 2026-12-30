@@ -38,6 +38,32 @@ Superpowers copies only the recommended set from `.agent-kit/SKILLS.md` by defau
 
 Node.js must be 20+. An odd-numbered (non-LTS) major version prints a warning, because npm may refuse it. See [Context7 setup](CONTEXT7.md) for MCP/CLI modes and verification. `--apply` authorizes the displayed local changes, downloads, and selected installations. npm/pip installation may execute upstream build/install code.
 
+## Global installs are reused
+
+By default the installer does not copy what the selected agents already have on this machine. The preview lists each `REUSE` and `PROJECT copy`, with the reason. It runs `trail --version` and `graphify --version` when they are on PATH; it writes and downloads nothing.
+
+| Agent | Global skill folders checked |
+|---|---|
+| Claude | `~/.claude/skills` (or `CLAUDE_CONFIG_DIR`), plus the enabled user-scoped `superpowers` plugin |
+| Codex | `~/.codex/skills` (or `CODEX_HOME`), `~/.agents/skills` |
+| Gemini CLI | `~/.gemini/skills`, `~/.agents/skills` |
+| Antigravity | `~/.gemini/config/skills` |
+| OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` |
+| Grok Build | `~/.grok/skills` |
+| Kiro | `~/.kiro/skills` |
+
+- `.agents/skills` is shared, so a skill is left out of it only when every selected agent other than Claude has that skill globally.
+- A global `trail` or `graphify` CLI is reused only if its `--version` command works. Otherwise the pinned version is installed locally.
+- Skills are matched by folder name. Global versions are not compared with the kit's pins; the preview shows both CLI versions.
+- Skills or tools already in the project are kept and managed as before.
+- Other plugin and extension systems (Codex plugins, Gemini extensions) and per-agent disabled skills are not checked. Context7 is always configured per project.
+
+Teammates and CI do not have your global installs. For a shared repository, add `--project-copies` to install everything into the project:
+
+```powershell
+python install.py --project D:/Projects/team-repo --agents all --components core,superpowers --project-copies --apply
+```
+
 ## Agent selection
 
 ```powershell
@@ -79,7 +105,7 @@ Existing agent adapters are wired, not replaced, with or without `--keep-existin
 - An existing `CLAUDE.md` without an `@AGENTS.md` line gets that line appended. Claude Code reads only CLAUDE.md when both files exist, so without the import the policy would not load.
 - An existing `.gemini/settings.json` gets `AGENTS.md` added to `context.fileName`; other settings and file names are kept. If `fileName` was unset, Gemini's default `GEMINI.md` is kept alongside it. Malformed JSON or a non-string `fileName` stops before any write.
 
-Skill-name collisions also stop instead of overwriting. Inspect and resolve the specific conflicting directory, including global/plugin duplicates, before retrying. Do not use force deletion as a default remedy.
+Collisions with a different skill already in the project also stop instead of overwriting. Inspect and resolve the specific conflicting directory before retrying. Do not use force deletion as a default remedy.
 
 ## Commit attribution
 
@@ -137,6 +163,8 @@ Commit `install-state.json` and `agents.json`. The `core.templates` hashes in th
 No global PATH, user settings, graph indexes, API keys, commits, pushes, or deployments are configured. The optional Context7 component configures project MCP servers or installs its CLI. The optional `hooks` component configures project hooks (above). The optional `attribution` component installs the `commit-msg` hook and sets local `core.hooksPath` (above). Installation is not graph initialization. Review data scope before running any index build. CLI `--help` checks establish launchability, not graph correctness.
 
 ## Use local tools
+
+Skip this section for a CLI the installer reused; it is already on PATH.
 
 From the target project on Windows:
 
@@ -201,6 +229,7 @@ python -m unittest discover -s tests -v
 
 - `last_attempt`: the latest attempt id, timestamps, outcome, and error/persistence details when applicable.
 - `last_success`: the latest successfully completed component installation record.
+- `reused_global`: skills and the CLI version found globally and not installed in the project. `skills`, `revision` and `cli_version` describe only what the project holds.
 
 `last_success` is historical evidence of a successful installation; it is not a current-health signal. A verification failure may leave installation success recorded while `last_attempt.verification_status` reports the failed verification. A state-persistence failure is reported separately so an installed component is not mislabeled as an ordinary installation failure.
 

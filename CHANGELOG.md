@@ -25,6 +25,7 @@ Kit:
 - New acceptance eval suite in `evals/` (16 scenarios; dry run by default), with published results for the first 14 for Claude Code, Antigravity and Codex in the README.
 - Eval scorer: new `diff_removes` and `diff_keeps` rules.
 - Trialled extra scope and ambiguity rules (unreleased policy 1.3.0) and did not adopt them: 16 Codex runs showed no clear improvement (`evals/results/codex-0.163.0-pilot-1.3.0.md`).
+- Skills and the Trail-Code/Graphify CLIs that the selected agents already have globally are reused instead of installed into the project. The preview shows each decision. `--project-copies` restores full project installs for shared repositories. See [docs/INSTALLER.md](docs/INSTALLER.md#global-installs-are-reused).
 - `--components` accepts spaces after commas (`core, hooks`).
 - Graphify reruns skip `pip install` when the pinned version is already in the venv.
 - Graphify installs when Python's `ensurepip` is broken (for example, missing bundled wheels) by using that Python's own pip, and a rerun recovers a venv left without pip.

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Portable kit installer. Preview by default; no global installs or indexing."""
+"""Portable kit installer. Preview by default; reuses global installs, never adds any."""
 import argparse
 import hashlib
 import json
 from datetime import datetime, timezone
 import uuid
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -30,6 +31,7 @@ VERSIONS = {'trail-code': '0.30.5', 'graphify': '0.9.73', 'context7': '0.5.12'}
 SUPERPOWERS_DEFAULT = ('systematic-debugging', 'verification-before-completion', 'brainstorming',
                        'writing-plans', 'executing-plans', 'test-driven-development',
                        'requesting-code-review')
+GLOBAL_CLIS = {'trail-code': 'trail', 'graphify': 'graphify'}
 CONTEXT7_URL = 'https://mcp.context7.com/mcp'
 AGENTS = ('codex', 'claude', 'gemini', 'antigravity', 'opencode', 'grok', 'kiro')
 HOOK_SCRIPT = Path('.agent-kit/hooks/guard.py')
@@ -82,6 +84,65 @@ def skill_scopes(agents):
     if 'claude' in agents:
         scopes.append('.claude')
     return scopes
+
+
+def global_skill_dirs(agent):
+    """User-level skill folders the agent loads. Only confirmed ones: a miss costs a duplicate copy,
+    a wrong hit leaves the agent without the skill."""
+    home = Path.home()
+    shared = home / '.agents/skills'
+    return {
+        'claude': [Path(os.environ.get('CLAUDE_CONFIG_DIR') or home / '.claude') / 'skills'],
+        'codex': [Path(os.environ.get('CODEX_HOME') or home / '.codex') / 'skills', shared],
+        'gemini': [home / '.gemini/skills', shared],
+        'antigravity': [home / '.gemini/config/skills'],
+        'opencode': [home / '.config/opencode/skills', home / '.claude/skills', shared],
+        'grok': [home / '.grok/skills'],
+        'kiro': [home / '.kiro/skills'],
+    }[agent]
+
+
+def claude_plugin_dirs(component):
+    """Skill folders of the component's enabled, user-scoped Claude Code plugin."""
+    config = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+    try:
+        enabled = json.loads((config / 'settings.json').read_text(encoding='utf-8'))['enabledPlugins']
+        plugins = json.loads((config / 'plugins/installed_plugins.json').read_text(encoding='utf-8'))['plugins']
+        return [Path(entry['installPath']) / 'skills' for key, entries in plugins.items()
+                if key.split('@')[0] == component and enabled.get(key) is True
+                for entry in entries if entry.get('scope') == 'user']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return []  # unreadable registry: treat as not installed and copy into the project
+
+
+def lacks_global(component, name, scope, agents):
+    """Selected agents reading this scope that have no global copy of the skill."""
+    readers = [a for a in agents if (a == 'claude') == (scope == '.claude')]
+    return [a for a in readers if not any(
+        (folder / name / 'SKILL.md').is_file()
+        for folder in global_skill_dirs(a) + (claude_plugin_dirs(component) if a == 'claude' else []))]
+
+
+def reuses_global(root, component, name, scope, agents):
+    """Skip the project copy when every reader has the skill; existing project copies stay managed."""
+    return not (root / scope / 'skills' / name).exists() and not lacks_global(component, name, scope, agents)
+
+
+def global_cli(root, component):
+    """(path, version) of a working CLI on PATH, or None. Being on PATH alone is not proof it runs."""
+    found = shutil.which(GLOBAL_CLIS[component])
+    if not found or (root / '.agent-kit/tools' / component).exists():
+        return None
+    found = Path(os.path.abspath(found))
+    if found.is_relative_to(root) or '.agent-kit' in found.parts:  # a project's local tool, not global
+        return None
+    try:
+        output = subprocess.run([str(found), '--version'], capture_output=True, check=True, timeout=30,
+                                text=True, encoding='utf-8', errors='replace').stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    version = re.search(r'\d+(\.\d+)+\S*', output)
+    return (found, version.group()) if version else None
 
 
 def select_agents(root, requested):
@@ -654,8 +715,11 @@ def graphify_bundle(vendor, scope):
         (p, Path('references') / p.relative_to(references)) for p in references.rglob('*') if p.is_file()]
 
 
-def copy_skills(root, vendor, component, agents=AGENTS, only=None):
-    """Copy skills for the selected agents; only limits Superpowers to the named skills."""
+def copy_skills(root, vendor, component, agents=AGENTS, only=None, reuse=False):
+    """Copy skills for the selected agents; only limits Superpowers to the named skills.
+
+    reuse skips skills those agents already have globally. Returns the names kept in the project.
+    """
     bundles = []  # (scope, skill name, [(source file, path inside the skill)])
     if component == 'graphify':
         names = ['graphify']
@@ -680,6 +744,9 @@ def copy_skills(root, vendor, component, agents=AGENTS, only=None):
             files = [(p, p.relative_to(source)) for p in source.rglob('*') if p.is_file()]
             bundles += [(scope, source.name, files) for scope in skill_scopes(agents)]
         names = [p.name for p in sources]
+    if reuse:
+        bundles = [b for b in bundles if not reuses_global(root, component, b[1], b[0], agents)]
+        names = [name for name in names if any(name == b[1] for b in bundles)]
     licenses = [(p, Path(p.name)) for p in vendor.iterdir()
                 if p.is_file() and p.name.upper().startswith(('LICENSE', 'NOTICE'))]
     writes = []
@@ -717,6 +784,9 @@ def main(argv=None):
     parser.add_argument('--agents', help=f'{",".join(AGENTS)}; all; or auto (suggest only). '
                         'Omit to reuse saved selection or detect on first run.')
     parser.add_argument('--apply', action='store_true', help='Authorize planned writes/downloads/installs')
+    parser.add_argument('--project-copies', action='store_true',
+                        help='Install skills and CLIs into the project even when the selected agents '
+                             'already have them globally (for shared repositories)')
     parser.add_argument('--keep-existing', action='store_true',
                         help='Preserve differing template files; requires manual policy/settings merge')
     args = parser.parse_args(argv)
@@ -763,6 +833,22 @@ def main(argv=None):
                    if 'hooks' in components else [])
     attribution_writes = (attribution_plan(root, recorded, args.keep_existing)
                           if 'attribution' in components else [])
+    reuse = not args.project_copies
+    # Skill names known before download; None means the whole Superpowers catalog. The Trail-Code
+    # pin ships no skill, so only its CLI matters.
+    wanted = {'superpowers': only and list(dict.fromkeys(only)), 'graphify': ['graphify'], 'trail-code': []}
+    clis = {name: global_cli(root, name) for name in GLOBAL_CLIS if reuse and name in components}
+
+    def reused_skills(name, names):
+        found = {scope: [skill for skill in names if reuses_global(root, name, skill, scope, agents)]
+                 for scope in skill_scopes(agents)} if reuse else {}
+        return {scope: skills for scope, skills in found.items() if skills}
+
+    reused = {name: reused_skills(name, wanted[name] or []) for name in components if name in PINS}
+    # Download a source only when some skill, or the Trail-Code CLI, is not already global.
+    fetch = [name for name in reused if (not clis.get(name) if name == 'trail-code' else
+             wanted[name] is None or sum(map(len, reused[name].values()))
+             < len(wanted[name]) * len(skill_scopes(agents)))]
     print('APPLY' if args.apply else 'PREVIEW', root)
     print('Agents:', ', '.join(agents))
     print('Skill destinations:', ', '.join(scope + '/skills' for scope in skill_scopes(agents)))
@@ -799,9 +885,25 @@ def main(argv=None):
         print('Connectivity check:', 'requested on apply' if args.check_context7 else 'not requested')
     for name in components:
         if name in PINS:
-            print(f'{name}: {PINS[name][0]} @ {PINS[name][1]}')
-            if name in VERSIONS:
+            print(f'{name}: {PINS[name][0]} @ {PINS[name][1]}' if name in fetch
+                  else f'{name}: source not needed')
+            for scope, skills in reused[name].items():
+                print(f'  REUSE global skills (no copy in {scope}/skills): {", ".join(skills)}')
+            for scope in skill_scopes(agents):
+                for skill in wanted[name] or []:
+                    if skill not in reused[name].get(scope, []):
+                        missing = lacks_global(name, skill, scope, agents) if reuse else []
+                        print(f'  PROJECT copy: {scope}/skills/{skill}'
+                              + (f' (not global for {", ".join(missing)})' if missing else ''))
+            if wanted[name] is None and reuse:
+                print('  Skills already global for the selected agents are skipped after download.')
+            if clis.get(name):
+                print(f'  REUSE global CLI: {clis[name][0]} (version {clis[name][1]}; kit pins {VERSIONS[name]})')
+            elif name in VERSIONS:
                 print(f'  CLI version {VERSIONS[name]}, installed under .agent-kit/tools/')
+    if any(reused.values()) or any(clis.values()):
+        print('Global copies exist only on this machine and are not checked against the pinned revisions. '
+              'Use --project-copies for a repository shared with others.')
     print('No global installation, graph build, model API calls, commits, or deployments.')
     print('Package managers may execute upstream installation scripts when --apply is used.')
 
@@ -817,11 +919,11 @@ def main(argv=None):
     if set(components) & set(PINS):
         guarded(root, root / '.agent-kit/tools/vendor')
     if not args.apply:
-        print('Preview only: no writes, downloads, or subprocess commands. Add --apply to execute.')
+        print('Preview only: no writes or downloads. Add --apply to execute.')
         return 0
     if sys.version_info < (3, 10):
         raise ValueError('Python 3.10+ required')
-    if (set(components) & set(PINS) or 'attribution' in components) and not shutil.which('git'):
+    if (fetch or 'attribution' in components) and not shutil.which('git'):
         raise ValueError('Install Git first, then rerun.')
     if 'attribution' in components:
         # Preflight: refuse before any write when another hooks directory is already configured.
@@ -848,7 +950,8 @@ def main(argv=None):
             print('WARNING: running in a linked git worktree; setting core.hooksPath modifies '
                   'the shared repository config for all worktrees.', file=sys.stderr)
     npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm')
-    if 'trail-code' in components or ('context7' in components and args.context7_mode == 'cli'):
+    if (('trail-code' in components and not clis.get('trail-code'))
+            or ('context7' in components and args.context7_mode == 'cli')):
         if not npm or not shutil.which('node'):
             raise ValueError('Local Node tools require Node.js 20+ and npm; install these first.')
         major = int(run(['node', '--version'], capture=True).lstrip('v').split('.')[0])
@@ -951,8 +1054,11 @@ def main(argv=None):
                 print('Context7 verification:', verification['status'])
                 continue
 
-            vendor = checkout(root, component)
-            if component == 'trail-code':
+            vendor = checkout(root, component) if component in fetch else None
+            cli = clis.get(component)
+            if cli:
+                print(f'Reusing global CLI: {cli[0]} ({cli[1]})')
+            elif component == 'trail-code':
                 prefix = guarded(root, tools_dir / 'trail-code')
                 package = prefix / 'node_modules/@trailhq/trail-code/package.json'
                 installed = json.loads(package.read_text())['version'] if package.exists() else None
@@ -963,7 +1069,7 @@ def main(argv=None):
             elif component == 'graphify':
                 env = guarded(root, tools_dir / 'graphify')
                 python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-                cli = env / ('Scripts/graphify.exe' if os.name == 'nt' else 'bin/graphify')
+                executable = env / ('Scripts/graphify.exe' if os.name == 'nt' else 'bin/graphify')
                 if not python.exists():
                     run([sys.executable, '-m', 'venv', '--without-pip', env])
                 try:
@@ -980,20 +1086,34 @@ def main(argv=None):
                         print('ensurepip failed; using the pip of', sys.executable)
                         pip = [sys.executable, '-m', 'pip', '--python', python]
                     run([*pip, 'install', f'graphifyy=={VERSIONS["graphify"]}'])
-                run([cli, '--help'])
-            skills = copy_skills(root, vendor, component, agents, only)
+                run([executable, '--help'])
+            skills = copy_skills(root, vendor, component, agents, only, reuse) if vendor else []
+            if wanted[component] is None and reuse:  # catalog names are known only after checkout
+                reused[component] = reused_skills(
+                    component, sorted(p.name for p in (vendor / 'skills').iterdir() if p.is_dir()))
+            # Record pins only for what the project holds; reused parts get their own entry.
             previous = state.get(component, {})
+            # A run for other agents must not drop the record of copies made earlier.
+            earlier = previous.get('skills') if isinstance(previous, dict) else None
+            skills += [name for name in (earlier if isinstance(earlier, list) else [])
+                       if isinstance(name, str) and name not in skills
+                       and any((root / scope / 'skills' / name).is_dir() for scope in ('.agents', '.claude'))]
+            revision = PINS[component][1] if vendor else previous.get('revision') if skills else None
+            cli_version = None if cli else VERSIONS.get(component)
             previous_agents = previous.get('agents', []) if isinstance(previous, dict) else []
             last_attempt = previous.get('last_attempt', {}) if isinstance(previous, dict) else {}
-            state[component] = {'source': PINS[component][0], 'revision': PINS[component][1],
-                                'cli_version': VERSIONS.get(component), 'skills': skills,
+            state[component] = {'source': PINS[component][0], 'revision': revision,
+                                'cli_version': cli_version, 'skills': skills,
                                 'agents': list(dict.fromkeys([*previous_agents, *agents])),
                                 'last_attempt': last_attempt,
                                 'last_success': previous.get('last_success') if isinstance(previous, dict) else None}
+            if reused[component] or cli:
+                state[component]['reused_global'] = {'skills': reused[component],
+                                                     'cli_version': cli[1] if cli else None}
             finish_component_attempt(state, component, attempt_id, 'success')
             record_component_success(state, component, attempt_id,
-                                     source=PINS[component][0], revision=PINS[component][1],
-                                     cli_version=VERSIONS.get(component))
+                                     source=PINS[component][0], revision=revision,
+                                     cli_version=cli_version)
             try:
                 write_state(state_path, state)
             except Exception as state_exc:
@@ -1024,7 +1144,7 @@ def main(argv=None):
                      f'Selected agents: {", ".join(agents)}. Skill destinations: '
                      f'{", ".join(scope + "/skills" for scope in skill_scopes(agents))}. Full upstream sources '
                      'and supporting assets remain in .agent-kit/tools/vendor. Resolve any missing '
-                     'upstream cross-skill references there. CLI tools are local, not on PATH.\n\n'
+                     'upstream cross-skill references there. CLI tools under .agent-kit/tools are not on PATH.\n\n'
                      'Review duplicate global/plugin skills, populate PROJECT.md and SKILLS.md, '
                      'and verify discovery in each agent. Existing preserved policies/settings need '
                      'manual merging. Installation does not certify policy adoption.\n', encoding='utf-8')
@@ -1039,6 +1159,17 @@ def main(argv=None):
         if installed:
             stream.write('\n## Installed skills (approved via --apply; record revisions in SKILLS.md)\n\n'
                          + ''.join(f'- {name}: {", ".join(skills)}\n' for name, skills in installed.items()))
+        lines = []
+        for name in PINS:
+            record = state[name].get('reused_global') if isinstance(state.get(name), dict) else None
+            if record:
+                lines += [f'- {name} ({scope}/skills not written): {", ".join(skills)}\n'
+                          for scope, skills in record['skills'].items()]
+                if record['cli_version']:
+                    lines.append(f'- {name} CLI: `{GLOBAL_CLIS[name]}` {record["cli_version"]} on PATH\n')
+        if lines:
+            stream.write('\n## Reused global installs (only on the machine that ran the installer)\n\n'
+                         + ''.join(lines) + '\nTeammates and CI need their own, or rerun with --project-copies.\n')
         if 'context7' in components:
             stream.write('\nContext7: ' + args.context7_mode + '; endpoint check: '
                          + state['context7']['verification']['status']

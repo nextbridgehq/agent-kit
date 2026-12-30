@@ -29,7 +29,7 @@ Commands below use `python` on Windows (`py` if using the Windows Python Launche
      --apply --check-context7
    ```
 
-   This creates `AGENTS.md`, selected agent adapters (`CLAUDE.md`, `.gemini/settings.json`, etc.), `.agent-kit/`, skills, local tools under `.agent-kit/tools/`, and adds `/.agent-kit/tools/` to `.gitignore`.
+   This creates `AGENTS.md`, selected agent adapters (`CLAUDE.md`, `.gemini/settings.json`, etc.), `.agent-kit/`, skills, local tools under `.agent-kit/tools/`, and adds `/.agent-kit/tools/` to `.gitignore`. Skills and CLIs your agents already have globally are reused, not copied; see [global installs](INSTALLER.md#global-installs-are-reused).
 
 3. **Open the project in your agent(s) and verify discovery**:
    - **Codex**: Start at the project root and ask for the policy version, profile, and available skills.
@@ -96,7 +96,7 @@ Commands below use `python` on Windows (`py` if using the Windows Python Launche
    - Fill in exact commands from `package.json`, `pyproject.toml`, `Makefile`, or CI workflows, and set `Setup status: READY`.
 
 5. **Optional — initialize Trail-Code**:
-   If you installed `trail-code`, expose it in your terminal or call it directly to build the local code map:
+   If the installer reused your global `trail`, run `trail init`. If it installed `trail-code` locally, expose it in your terminal or call it directly to build the local code map:
 
    ```powershell
    # Windows PowerShell
@@ -122,7 +122,7 @@ Use this when teammates work on the same repository with different coding agents
    - `AGENTS.md` (single canonical policy)
    - Selected agents' lightweight adapters and configs (e.g., `CLAUDE.md`, `.gemini/settings.json`, `.codex/hooks.json`, `opencode.json`/`opencode.jsonc`, `.grok/`, `.kiro/`)
    - `.agent-kit/PROJECT.md`, `.agent-kit/WORKFLOW.md`, `.agent-kit/CONTEXT7.md`, `.agent-kit/SKILLS.md`, `.agent-kit/install-state.json`, `.agent-kit/agents.json`
-   - `.agents/skills/` and/or `.claude/skills/` if using project-local skills
+   - `.agents/skills/` and/or `.claude/skills/` if using project-local skills (install them with `--project-copies`, so teammates get the skills you have globally)
 
 3. **Have each developer run discovery** in their own agent after pulling, and configure host permissions and server-side branch protections per [ENFORCEMENT.md](ENFORCEMENT.md).
 

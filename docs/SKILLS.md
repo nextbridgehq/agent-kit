@@ -26,7 +26,7 @@ The short scope-control skills discussed in this chat came from the local instal
 6. Record provenance, revision, discovery paths, and approval in the project inventory. Preserve upstream license/notice files for redistributed material.
 7. Restart each host, confirm discovery, and run acceptance scenarios. A listed skill is not proof its workflow works on that host.
 
-Use copies for portable distribution, with one canonical source and checked mirrors. A global installation may be convenient but is not sufficient for a self-contained shared project. Do not auto-install both a plugin and standalone copies of its same skills.
+Use copies for portable distribution, with one canonical source and checked mirrors. A global installation may be convenient but is not sufficient for a self-contained shared project; `install.py` reuses global installs by default, so pass `--project-copies` for a shared repository. Do not auto-install both a plugin and standalone copies of its same skills.
 
 ## Superpowers integration
 
