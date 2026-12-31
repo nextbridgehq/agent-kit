@@ -32,7 +32,7 @@ class GlobalReuseTests(unittest.TestCase):
         self.home.mkdir()
         for name in ('brainstorming', 'writing-plans'):
             add_skill(self.vendor / 'skills', name, 'upstream')
-        env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME')}
+        env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GROK_HOME', 'KIRO_HOME')}
         env.update(HOME=str(self.home), USERPROFILE=str(self.home))
         patcher = patch.dict(os.environ, env, clear=True)
         patcher.start()
@@ -71,6 +71,13 @@ class GlobalReuseTests(unittest.TestCase):
             json.dumps({'enabledPlugins': {'superpowers@market': enabled}}))
         (self.home / '.claude/plugins/installed_plugins.json').write_text(json.dumps(
             {'plugins': {'superpowers@market': [{'scope': scope, 'installPath': str(install)}]}}))
+
+    def test_relocated_agent_home_replaces_the_default(self):
+        for agent, variable in (('grok', 'GROK_HOME'), ('kiro', 'KIRO_HOME')):
+            add_skill(self.home / f'.{agent}/skills', 'brainstorming')
+            self.assertEqual(installer.lacks_global('superpowers', 'brainstorming', '.agents', [agent]), [])
+            with patch.dict(os.environ, {variable: str(self.home / 'moved')}):
+                self.assertEqual(installer.lacks_global('superpowers', 'brainstorming', '.agents', [agent]), [agent])
 
     def test_full_reuse_downloads_and_copies_nothing(self):
         for name in ('brainstorming', 'writing-plans'):

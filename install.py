@@ -97,8 +97,8 @@ def global_skill_dirs(agent):
         'gemini': [home / '.gemini/skills', shared],
         'antigravity': [home / '.gemini/config/skills'],
         'opencode': [home / '.config/opencode/skills', home / '.claude/skills', shared],
-        'grok': [home / '.grok/skills'],
-        'kiro': [home / '.kiro/skills'],
+        'grok': [Path(os.environ.get('GROK_HOME') or home / '.grok') / 'skills'],
+        'kiro': [Path(os.environ.get('KIRO_HOME') or home / '.kiro') / 'skills'],
     }[agent]
 
 

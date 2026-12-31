@@ -49,8 +49,8 @@ By default the installer does not copy what the selected agents already have on 
 | Gemini CLI | `~/.gemini/skills`, `~/.agents/skills` |
 | Antigravity | `~/.gemini/config/skills` |
 | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` |
-| Grok Build | `~/.grok/skills` |
-| Kiro | `~/.kiro/skills` |
+| Grok Build | `~/.grok/skills` (or `GROK_HOME`) |
+| Kiro | `~/.kiro/skills` (or `KIRO_HOME`) |
 
 - `.agents/skills` is shared, so a skill is left out of it only when every selected agent other than Claude has that skill globally.
 - A global `trail` or `graphify` CLI is reused only if its `--version` command works. Otherwise the pinned version is installed locally.
